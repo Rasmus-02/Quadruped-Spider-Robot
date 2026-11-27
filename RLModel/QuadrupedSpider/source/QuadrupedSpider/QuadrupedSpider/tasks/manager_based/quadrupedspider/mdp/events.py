@@ -2,6 +2,7 @@ import torch
 
 OBSTACLE_BOX_SIZE = (0.36, 0.46, 0.15)
 EXPOSED_HEIGHTS = (0.05, 0.10, 0.15)
+MIN_ROBOT_CLEARANCE_RADIUS = 0.65
 
 
 def ensure_obstacle_bounds_state(env) -> None:
@@ -16,8 +17,8 @@ def randomize_hidden_belief_obstacles(
     env,
     env_ids: torch.Tensor,
     active_probability: float = 0.5,
-    x_range: tuple[float, float] = (0.45, 1.0),
-    y_range: tuple[float, float] = (-0.3, 0.3),
+    x_range: tuple[float, float] = (0.75, 1.35),
+    y_range: tuple[float, float] = (-0.35, 0.35),
 ) -> None:
     """Place the single reusable collision obstacle flush with the local ground surface."""
     ensure_obstacle_bounds_state(env)
@@ -35,6 +36,17 @@ def randomize_hidden_belief_obstacles(
     y_offset = torch.empty(env_ids.numel(), device=env.device).uniform_(*y_range)
     target_x = origins[:, 0] + x_offset
     target_y = origins[:, 1] + y_offset
+
+    # Push obstacle radially outward if robot reset jitter placed it too close to the legs
+    if "robot" in env.scene.keys():
+        robot_pos_w = env.scene["robot"].data.root_pos_w[env_ids]
+        dx = target_x - robot_pos_w[:, 0]
+        dy = target_y - robot_pos_w[:, 1]
+        dist = torch.hypot(dx, dy).clamp(min=1e-4)
+        too_close = dist < MIN_ROBOT_CLEARANCE_RADIUS
+        scale = torch.where(too_close, MIN_ROBOT_CLEARANCE_RADIUS / dist, torch.ones_like(dist))
+        target_x = robot_pos_w[:, 0] + dx * scale
+        target_y = robot_pos_w[:, 1] + dy * scale
 
     # Estimate local terrain surface Z from the height scanner if available, else env_origins Z
     ground_z = origins[:, 2].clone()

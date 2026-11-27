@@ -10,9 +10,9 @@ from isaaclab_rl.rsl_rl import RslRlOnPolicyRunnerCfg, RslRlPpoActorCriticCfg, R
 @configclass
 class PPORunnerCfg(RslRlOnPolicyRunnerCfg):
     num_steps_per_env = 16
-    max_iterations = 50000
+    max_iterations = 5000
     save_interval = 250
-    experiment_name = "QuadrupedSpider-PrivilegedTeacher"
+    experiment_name = "Teacher"
     obs_groups = {
         "policy": ["proprioception", "exteroception", "privileged"],
         "critic": ["proprioception", "exteroception", "privileged"],

@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     from isaaclab.envs import ManagerBasedRLEnv
 
 
-FOOT_BODY_NAMES = ("FLTibia_1", "FRTibia_1", "RLTibia_1", "RRTibia_1")
+FOOT_BODY_NAMES = ("Tibia_1", "Tibia_2", "Tibia_3", "Tibia_4")
 FOOT_SCAN_RADII = (0.08, 0.16, 0.26, 0.36, 0.48)
 FOOT_SCAN_COUNTS = (6, 8, 10, 12, 16)
 NUM_FOOT_SAMPLES = sum(FOOT_SCAN_COUNTS)  # 52 per foot, 208 total

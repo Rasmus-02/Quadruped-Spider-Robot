@@ -52,8 +52,8 @@ public:
         memcpy(&cmd, &temp, sizeof(PolicyCommand));
         updated = true;
 
-      // Blink onboard LED when command received
-      digitalWriteFast(LED_BUILTIN, !digitalReadFast(LED_BUILTIN));
+        // Blink onboard LED when command received
+        digitalWriteFast(LED_BUILTIN, !digitalReadFast(LED_BUILTIN));
       }
     }
 
@@ -61,15 +61,15 @@ public:
   }
 
 
-  // Packs motor feedback and transmits telemetry frame over USB
-  void sendTelemetry(const RobStrideCan &robot) {
+  // Packs unwrapped motor feedback and transmits telemetry frame over USB
+  void sendTelemetry(const RobStrideCan &robot, const float *unwrapped_pos) {
     telem.is_healthy = robot.isHealthy() ? 1 : 0;
 
     for (uint8_t i = 0; i < RobStrideCan::MAX_MOTORS; i++) {
       const auto &fb = robot.getFeedback(i + 1);
-      telem.positions[i]   = fb.position;
-      telem.velocities[i]  = fb.velocity;
-      telem.torques[i] = fb.torque;
+      telem.positions[i]  = unwrapped_pos[i];
+      telem.velocities[i] = fb.velocity;
+      telem.torques[i]    = fb.torque;
     }
 
     Serial.write((uint8_t*)&telem, sizeof(ObservationTelemetry));

@@ -8,9 +8,9 @@ from pynput import keyboard
 
 JOINT_SPEED = 0.005
 # Degrees of motion (+- range/2)
-HIP_Z_RANGE = math.radians(60)
-HIP_X_RANGE = math.radians(40)
-KNEE_X_RANGE = math.radians(30)
+HIP_Z_RANGE = math.radians(90)
+HIP_X_RANGE = math.radians(90)
+KNEE_X_RANGE = math.radians(120)
 
 SEPERATOR = "\033[96m|\033[0m" # Cyan colored seperators in terminal output
 

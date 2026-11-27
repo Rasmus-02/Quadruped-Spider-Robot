@@ -10,7 +10,7 @@ from .student_env_cfg import QuadrupedSpiderStudentEnvCfg
 
 
 gym.register(
-    id="Isaac-QuadrupedSpider-Teacher-v0",
+    id="Teacher",
     entry_point="isaaclab.envs:ManagerBasedRLEnv",
     disable_env_checker=True,
     kwargs={
@@ -20,7 +20,7 @@ gym.register(
 )
 
 gym.register(
-    id="Isaac-QuadrupedSpider-Student-v0",
+    id="Student",
     entry_point="isaaclab.envs:ManagerBasedRLEnv",
     disable_env_checker=True,
     kwargs={

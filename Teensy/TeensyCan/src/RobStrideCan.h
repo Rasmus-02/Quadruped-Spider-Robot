@@ -68,6 +68,57 @@ public:
         }
     }
 
+    // Sets startup position range to [-pi, pi] (zero_sta = 1) and saves to flash
+    void setZeroRangeSigned(uint8_t id) {
+        if (id < 1 || id > ACTIVE_MOTORS) return;
+
+        setMode(id, 0x04);
+        delay(20);
+
+        CAN_message_t param_msg;
+        param_msg.flags.extended = 1;
+        param_msg.id = (0x12 << 24) | ((uint32_t)MASTER_ID << 8) | id;
+        param_msg.len = 8;
+        uint8_t param[8] = {0x29, 0x70, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00};
+        memcpy(param_msg.buf, param, 8);
+        write(id, param_msg);
+        delay(20);
+
+        CAN_message_t save_msg;
+        save_msg.flags.extended = 1;
+        save_msg.id = (0x16 << 24) | ((uint32_t)MASTER_ID << 8) | id;
+        save_msg.len = 8;
+        uint8_t save_payload[8] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08};
+        memcpy(save_msg.buf, save_payload, 8);
+        write(id, save_msg);
+        delay(50);
+
+        initActuator(id);
+    }
+
+    // Polls actuator feedback with zero gains so no torque is applied
+    void pollFeedback(uint8_t id) {
+        if (id < 1 || id > ACTIVE_MOTORS) return;
+
+        CAN_message_t msg;
+        msg.flags.extended = 1;
+        msg.len = 8;
+
+        uint16_t t_int  = pack(0.0f, T_MIN,  T_MAX);
+        uint16_t p_int  = pack(0.0f, P_MIN,  P_MAX);
+        uint16_t v_int  = pack(0.0f, V_MIN,  V_MAX);
+        uint16_t kp_int = pack(0.0f, KP_MIN, KP_MAX);
+        uint16_t kd_int = pack(0.0f, KD_MIN, KD_MAX);
+
+        msg.id = (0x01 << 24) | ((uint32_t)t_int << 8) | id;
+        msg.buf[0] = p_int >> 8;  msg.buf[1] = p_int & 0xFF;
+        msg.buf[2] = v_int >> 8;  msg.buf[3] = v_int & 0xFF;
+        msg.buf[4] = kp_int >> 8; msg.buf[5] = kp_int & 0xFF;
+        msg.buf[6] = kd_int >> 8; msg.buf[7] = kd_int & 0xFF;
+
+        write(id, msg);
+    }
+
     void setTargetPosition(uint8_t id, float desired_pos, float desired_vel = 0.0f, float ff_torque = 0.0f) {
         if (id < 1 || id > ACTIVE_MOTORS) return;
 
@@ -97,7 +148,7 @@ public:
     bool isHealthy() const {
         uint32_t now = millis();
         for (uint8_t i = 0; i < ACTIVE_MOTORS; i++) {
-            if (now - feedback[i].last_update_ms > 200) return false;
+            if (feedback[i].last_update_ms == 0 || now - feedback[i].last_update_ms > 200) return false;
         }
         return true;
     }

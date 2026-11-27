@@ -7,9 +7,9 @@ class QuadrupedSpiderDistillRunnerCfg(RslRlBaseRunnerCfg):
     class_name = "DistillationRunner"
 
     num_steps_per_env = 24
-    max_iterations = 2000
+    max_iterations = 2500
     save_interval = 50
-    experiment_name = "quadruped_spider_student"
+    experiment_name = "Student"
     empirical_normalization = False
 
     resume = False

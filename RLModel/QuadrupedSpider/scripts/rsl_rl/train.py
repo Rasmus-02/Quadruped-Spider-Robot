@@ -118,7 +118,7 @@ torch.backends.cudnn.benchmark = False
 
 
 def get_latest_teacher_checkpoint(expected_extero_dim: int) -> str:
-    teacher_dir = os.path.abspath(os.path.join("logs", "rsl_rl", "QuadrupedSpider-PrivilegedTeacher"))
+    teacher_dir = os.path.abspath(os.path.join("logs", "rsl_rl", "Teacher"))
     if not os.path.exists(teacher_dir):
         raise FileNotFoundError(
             f"Privileged teacher directory not found at {teacher_dir}. "
