@@ -211,6 +211,44 @@ class EventCfg:
         },
     )
 
+    # Randomize robot material properties (random foot friction)
+    randomize_friction = EventTerm(
+        func=custom_mdp.randomize_robot_materials,
+        mode="startup",
+        params={
+            "asset_cfg": SceneEntityCfg("robot"),
+            "static_friction_range": (0.2, 1.2),
+            "dynamic_friction_range": (0.2, 1.0),
+            "restitution_range": (0.0, 0.1),
+        },
+    )
+    # Add a randomized payload mass to base_link at startup and cache the offset.
+    randomize_mass = EventTerm(
+        func=custom_mdp.randomize_base_mass,
+        mode="startup",
+        params={
+            "asset_cfg": SceneEntityCfg("robot"),
+            "mass_distribution_params": (-1.0, 1.5),
+        },
+    )
+    # Ensure disturbances do not carry over between episodes.
+    clear_external_wrench_on_reset = EventTerm(
+        func=custom_mdp.clear_base_external_wrench,
+        mode="reset",
+        params={"asset_cfg": SceneEntityCfg("robot", body_names="base_link")},
+    )
+    # Toggle a randomized base_link force/torque disturbance at short intervals.
+    randomize_external_wrench = EventTerm(
+        func=custom_mdp.toggle_base_external_wrench,
+        mode="interval",
+        interval_range_s=(0.6, 1.0),
+        params={
+            "asset_cfg": SceneEntityCfg("robot", body_names="base_link"),
+            "force_range": (-10, 10),
+            "torque_range": (-1.5, 1.5),
+        },
+    )
+
     reset_contact_belief_map = EventTerm(
         func=custom_mdp.reset_contact_belief_map,
         mode="reset",
@@ -234,9 +272,9 @@ class CommandsCfg:
 
     base_velocity = UniformVelocityCommandCfg(
         asset_name="robot",
-        resampling_time_range=(2.5, 5.0),
+        resampling_time_range=(10.0, 10.0),
         rel_standing_envs=0.1,
-        rel_heading_envs=0.5,
+        rel_heading_envs=0.95,
         heading_command=True,
         heading_control_stiffness=1.0,
         debug_vis=True,
@@ -373,7 +411,7 @@ class TerminationsCfg:
 class CurriculumCfg:
     """Terrain curriculum terms for the MDP."""
 
-    terrain_levels = CurrTerm(func=mdp.terrain_levels_vel)
+    terrain_levels = CurrTerm(func=custom_mdp.terrain_levels_vel)
 
 
 # =====================================================================================

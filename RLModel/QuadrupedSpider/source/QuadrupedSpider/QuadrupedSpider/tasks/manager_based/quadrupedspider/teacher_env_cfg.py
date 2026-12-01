@@ -45,8 +45,29 @@ class TeacherObservationsCfg:
 
     @configclass
     class PrivilegedCfg(ObsGroup):
-        """Privileged physical state for the teacher privileged encoder."""
+        """Privileged physical state shared by teacher and student."""
         base_lin_vel = ObsTerm(func=mdp.base_lin_vel, clip=(-100.0, 100.0))
+        foot_contact_states = ObsTerm(
+            func=custom_mdp.foot_contact_states,
+            params={"sensor_cfg": SceneEntityCfg("contact_forces", body_names="Tibia_[1-4]")},
+        )
+        foot_contact_forces = ObsTerm(
+            func=custom_mdp.foot_contact_forces,
+            params={"sensor_cfg": SceneEntityCfg("contact_forces", body_names="Tibia_[1-4]"), "scale": 0.02},
+        )
+        undesired_contact_states = ObsTerm(
+            func=custom_mdp.undesired_contact_states,
+            params={
+                "sensor_cfg": SceneEntityCfg("contact_forces", body_names=["base_link", "Femur_[1-4]"]),
+            },
+        )
+        foot_friction = ObsTerm(func=custom_mdp.foot_friction)
+        base_mass_offset = ObsTerm(func=custom_mdp.base_mass_offset)
+        external_wrench = ObsTerm(func=custom_mdp.external_wrench)
+        foot_air_time = ObsTerm(
+            func=custom_mdp.foot_air_time,
+            params={"sensor_cfg": SceneEntityCfg("contact_forces", body_names="Tibia_[1-4]")},
+        )
 
         def __post_init__(self) -> None:
             self.enable_corruption = False

@@ -9,8 +9,8 @@ import torch
 import torch.nn.functional as F
 
 from isaaclab.managers import SceneEntityCfg
-from isaaclab.sensors import RayCaster
-from isaaclab.utils.math import quat_apply, quat_apply_yaw
+from isaaclab.sensors import ContactSensor, RayCaster
+from isaaclab.utils.math import quat_apply, quat_apply_inverse, quat_apply_yaw
 
 from .events import ensure_obstacle_bounds_state
 
@@ -19,9 +19,86 @@ if TYPE_CHECKING:
 
 
 FOOT_BODY_NAMES = ("Tibia_1", "Tibia_2", "Tibia_3", "Tibia_4")
+UNDESIRED_BODY_NAMES = ("base_link", "Femur_1", "Femur_2", "Femur_3", "Femur_4")
 FOOT_SCAN_RADII = (0.08, 0.16, 0.26, 0.36, 0.48)
 FOOT_SCAN_COUNTS = (6, 8, 10, 12, 16)
 NUM_FOOT_SAMPLES = sum(FOOT_SCAN_COUNTS)  # 52 per foot, 208 total
+
+
+def _ordered_sensor_body_ids(sensor: ContactSensor, names: tuple[str, ...]) -> list[int]:
+    missing = [name for name in names if name not in sensor.body_names]
+    if missing:
+        raise ValueError(f"Missing contact sensor bodies {missing}. Available: {sensor.body_names}")
+    return [sensor.body_names.index(name) for name in names]
+
+
+def foot_contact_states(
+    env: ManagerBasedRLEnv,
+    sensor_cfg: SceneEntityCfg,
+    threshold: float = 1.0,
+) -> torch.Tensor:
+    """Return binary contact indicators for the selected foot bodies."""
+    sensor: ContactSensor = env.scene.sensors[sensor_cfg.name]
+    body_ids = _ordered_sensor_body_ids(sensor, FOOT_BODY_NAMES)
+    forces = sensor.data.net_forces_w[:, body_ids]
+    return (torch.linalg.vector_norm(forces, dim=-1) > threshold).to(forces.dtype)
+
+
+def foot_contact_forces(
+    env: ManagerBasedRLEnv,
+    sensor_cfg: SceneEntityCfg,
+    scale: float = 0.02,
+) -> torch.Tensor:
+    """Return scaled per-foot contact forces expressed in the robot base frame."""
+    sensor: ContactSensor = env.scene.sensors[sensor_cfg.name]
+    robot = env.scene["robot"]
+    body_ids = _ordered_sensor_body_ids(sensor, FOOT_BODY_NAMES)
+    forces_w = sensor.data.net_forces_w[:, body_ids]
+    base_quat_w = robot.data.root_quat_w[:, None, :].expand(-1, forces_w.shape[1], -1)
+    forces_b = quat_apply_inverse(base_quat_w.reshape(-1, 4), forces_w.reshape(-1, 3))
+    return forces_b.view(env.num_envs, -1) * scale
+
+
+def undesired_contact_states(
+    env: ManagerBasedRLEnv,
+    sensor_cfg: SceneEntityCfg,
+    threshold: float = 1.0,
+) -> torch.Tensor:
+    """Return binary contact indicators for the selected chassis and femur bodies."""
+    sensor: ContactSensor = env.scene.sensors[sensor_cfg.name]
+    body_ids = _ordered_sensor_body_ids(sensor, UNDESIRED_BODY_NAMES)
+    forces = sensor.data.net_forces_w[:, body_ids]
+    return (torch.linalg.vector_norm(forces, dim=-1) > threshold).to(forces.dtype)
+
+
+def foot_friction(env: ManagerBasedRLEnv) -> torch.Tensor:
+    """Return cached per-foot static friction coefficients."""
+    if not hasattr(env, "_foot_friction"):
+        raise RuntimeError("Foot friction cache is unavailable; randomization event did not run.")
+    return env._foot_friction
+
+
+def base_mass_offset(env: ManagerBasedRLEnv) -> torch.Tensor:
+    """Return cached randomized payload mass offset on the base link."""
+    if not hasattr(env, "_base_mass_offset"):
+        raise RuntimeError("Base mass cache is unavailable; randomization event did not run.")
+    return env._base_mass_offset
+
+
+def external_wrench(env: ManagerBasedRLEnv) -> torch.Tensor:
+    """Return the cached base-frame external force and torque on the chassis."""
+    if not hasattr(env, "_external_wrench_b"):
+        raise RuntimeError("External wrench cache is unavailable; randomization state was not initialized.")
+    return env._external_wrench_b
+
+
+def foot_air_time(env: ManagerBasedRLEnv, sensor_cfg: SceneEntityCfg) -> torch.Tensor:
+    """Return current swing duration for each selected foot."""
+    sensor: ContactSensor = env.scene.sensors[sensor_cfg.name]
+    if sensor.data.current_air_time is None:
+        raise RuntimeError("Foot air time requires ContactSensorCfg(track_air_time=True).")
+    body_ids = _ordered_sensor_body_ids(sensor, FOOT_BODY_NAMES)
+    return sensor.data.current_air_time[:, body_ids]
 
 
 def _height_grid_shape(sensor: RayCaster) -> tuple[int, int, float, float, float]:
