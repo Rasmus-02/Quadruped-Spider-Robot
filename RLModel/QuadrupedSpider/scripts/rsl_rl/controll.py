@@ -164,21 +164,13 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
             raise ValueError(
                 "--disable_scan_corruption requires the student noisy_height_grid observation."
             ) from exc
-        scan_term.params.update(noise_std=0.0, dropout_prob=0.0, blackout_prob=0.0)
+        scan_term.params.update(noise_std=0.0, dropout_prob=0.0, blackout_prob=0.0, outlier_prob=0.0)
         env_cfg.observations.exteroception.enable_corruption = False
         print("[INFO] Student scan corruption disabled for this play session.")
 
     env_cfg.episode_length_s = 1e6
     if hasattr(env_cfg, "terminations"):
         env_cfg.terminations = None
-    if getattr(env_cfg, "events", None) is not None and hasattr(
-        env_cfg.events, "randomize_hidden_belief_obstacles"
-    ):
-        env_cfg.events.randomize_hidden_belief_obstacles = None
-    for obstacle_name in ("belief_obstacle", "belief_obstacle_05", "belief_obstacle_10", "belief_obstacle_15"):
-        if hasattr(env_cfg.scene, obstacle_name):
-            setattr(env_cfg.scene, obstacle_name, None)
-
     log_root_path = os.path.abspath(os.path.join("logs", "rsl_rl", agent_cfg.experiment_name))
     print(f"[INFO] Loading experiment from directory: {log_root_path}")
     if args_cli.use_pretrained_checkpoint:
@@ -475,7 +467,7 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
                     print(
                         "[Terrain] "
                         f"predicted world-z=[{pred_min:.2f}, {pred_max:.2f}] m, "
-                        f"contact-corrected target world-z=[{target_min:.2f}, {target_max:.2f}] m, "
+                        f"target world-z=[{target_min:.2f}, {target_max:.2f}] m, "
                         f"valid raw/prediction RMSE={valid_raw_rmse:.3f}/{valid_prediction_rmse:.3f} m, "
                         f"missing prediction RMSE={missing_prediction_rmse:.3f} m, "
                         f"invalid/dropout samples={dropped_samples}/{total_samples}, "

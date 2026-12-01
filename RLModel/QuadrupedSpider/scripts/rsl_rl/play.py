@@ -126,14 +126,6 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
     log_dir = os.path.dirname(resume_path)
     env_cfg.log_dir = log_dir
 
-    if getattr(env_cfg, "events", None) is not None and hasattr(
-        env_cfg.events, "randomize_hidden_belief_obstacles"
-    ):
-        env_cfg.events.randomize_hidden_belief_obstacles = None
-    for obstacle_name in ("belief_obstacle", "belief_obstacle_05", "belief_obstacle_10", "belief_obstacle_15"):
-        if hasattr(env_cfg.scene, obstacle_name):
-            setattr(env_cfg.scene, obstacle_name, None)
-
     env = gym.make(args_cli.task, cfg=env_cfg, render_mode="rgb_array" if args_cli.video else None)
 
     if isinstance(env.unwrapped, DirectMARLEnv):

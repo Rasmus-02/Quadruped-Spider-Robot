@@ -15,7 +15,14 @@ class DistillationRolloutBuffer:
         self.step = 0
         self.initial_hidden = None
 
-        keep_groups = ("proprioception", "exteroception", "teacher_exteroception", "privileged")
+        keep_groups = (
+            "proprioception",
+            "exteroception",
+            "exteroception_validity",
+            "scan_noise_mode",
+            "teacher_exteroception",
+            "privileged",
+        )
         self.observations = {
             group: torch.zeros(
                 (num_steps, num_envs, *obs_example[group].shape[1:]),
@@ -58,6 +65,7 @@ class NativeBeliefDistillation(Distillation):
         teacher_policy,
         lambda_bc=1.0,
         lambda_rec=0.5,
+        lambda_latent=0.1,
         sequence_length=10,
         **kwargs,
     ):
@@ -76,6 +84,7 @@ class NativeBeliefDistillation(Distillation):
 
         self.lambda_bc = lambda_bc
         self.lambda_rec = lambda_rec
+        self.lambda_latent = lambda_latent
         self.sequence_length = max(1, int(sequence_length))
         self.custom_storage = None
         self.last_obs = None
@@ -128,11 +137,36 @@ class NativeBeliefDistillation(Distillation):
         if storage is None:
             raise RuntimeError("Rollout storage has not been initialized.")
 
-        totals = {"behavior": 0.0, "belief_map": 0.0}
-        count = 0
+        totals = {
+            "behavior": 0.0,
+            "belief_map": 0.0,
+            "privileged": 0.0,
+            "latent": 0.0,
+            "base_lin_vel_sq_error": 0.0,
+            "friction_sq_error": 0.0,
+            "alpha_nominal_sum": 0.0,
+            "alpha_blackout_sum": 0.0,
+        }
+        metric_counts = {
+            "updates": 0,
+            "base_lin_vel": 0,
+            "friction": 0,
+            "alpha_nominal": 0,
+            "alpha_blackout": 0,
+        }
 
         proprio_all = storage.observations["proprioception"][: storage.step].clone()
         extero_all = storage.observations["exteroception"][: storage.step].clone()
+        validity_all = storage.observations.get("exteroception_validity")
+        if validity_all is None:
+            validity_all = torch.ones_like(extero_all)
+        else:
+            validity_all = validity_all[: storage.step].clone()
+        noise_mode_all = storage.observations.get("scan_noise_mode")
+        if noise_mode_all is None:
+            noise_mode_all = torch.zeros((storage.step, storage.num_envs, 1), device=storage.device)
+        else:
+            noise_mode_all = noise_mode_all[: storage.step].clone()
         target_extero_key = "teacher_exteroception" if "teacher_exteroception" in storage.observations else "exteroception"
         target_extero_all = storage.observations[target_extero_key][: storage.step].clone()
         target_priv_all = storage.observations["privileged"][: storage.step].clone()
@@ -146,26 +180,40 @@ class NativeBeliefDistillation(Distillation):
             for seq_start in range(0, storage.step, self.sequence_length):
                 seq_end = min(seq_start + self.sequence_length, storage.step)
 
-                student_actions, est_extero, est_priv = self.student.forward_sequence(
+                validity_seq = validity_all[seq_start:seq_end] > 0.5
+                target_seq = target_extero_all[seq_start:seq_end]
+                target_priv_seq = target_priv_all[seq_start:seq_end]
+
+                student_actions, est_extero, est_priv, belief_state, alpha = self.student.forward_sequence(
                     proprio_all[seq_start:seq_end],
                     extero_all[seq_start:seq_end],
                     dones_all[seq_start:seq_end],
+                    validity_seq=validity_seq,
                 )
 
-                target_seq = target_extero_all[seq_start:seq_end]
-                noisy_seq = extero_all[seq_start:seq_end]
-
-                # Weight cells where true terrain differs from raw sensor (invisible obstacles, step edges, dropouts) 5x higher
-                discrepancy_mask = (target_seq - noisy_seq).abs() > 0.03
-                cell_weights = torch.where(discrepancy_mask, 5.0, 1.0)
+                # Extra weight applies only to actual missing rays, not ordinary scan noise.
+                cell_weights = torch.where(~validity_seq, 5.0, 1.0)
                 sq_err = (est_extero - target_seq).square()
                 map_rec_loss = (sq_err * cell_weights).mean()
 
                 behavior_loss = F.mse_loss(student_actions, teacher_act_all[seq_start:seq_end])
-                priv_rec_loss = F.mse_loss(est_priv, target_priv_all[seq_start:seq_end])
+                with torch.no_grad():
+                    target_priv_normalized = self.teacher.priv_normalizer(target_priv_seq)
+                    teacher_obs = {
+                        "proprioception": proprio_all[seq_start:seq_end],
+                        "exteroception": target_seq,
+                        "privileged": target_priv_seq,
+                    }
+                    _, teacher_latent = self.teacher.encode_actor_inputs(teacher_obs)
+                priv_rec_loss = F.mse_loss(est_priv, target_priv_normalized)
+                latent_loss = F.mse_loss(belief_state, teacher_latent)
                 rec_loss = map_rec_loss + 0.25 * priv_rec_loss
 
-                loss = self.lambda_bc * behavior_loss + self.lambda_rec * rec_loss
+                loss = (
+                    self.lambda_bc * behavior_loss
+                    + self.lambda_rec * rec_loss
+                    + self.lambda_latent * latent_loss
+                )
 
                 self.optimizer.zero_grad()
                 loss.backward()
@@ -178,19 +226,66 @@ class NativeBeliefDistillation(Distillation):
 
                 totals["behavior"] += behavior_loss.item()
                 totals["belief_map"] += map_rec_loss.item()
-                count += 1
+                totals["privileged"] += priv_rec_loss.item()
+                totals["latent"] += latent_loss.item()
+                metric_counts["updates"] += 1
+
+                with torch.no_grad():
+                    if self.teacher.actor_obs_normalization:
+                        predicted_priv = self.teacher.priv_normalizer.inverse(est_priv.detach())
+                    else:
+                        predicted_priv = est_priv.detach()
+                    priv_error = predicted_priv - target_priv_seq
+                    base_lin_vel_error = priv_error[..., :3]
+                    totals["base_lin_vel_sq_error"] += base_lin_vel_error.square().sum().item()
+                    metric_counts["base_lin_vel"] += base_lin_vel_error.numel()
+
+                    # The 39-D privileged layout places four foot-friction values at indices 24-27.
+                    friction_error = priv_error[..., 24:28]
+                    totals["friction_sq_error"] += friction_error.square().sum().item()
+                    metric_counts["friction"] += friction_error.numel()
+
+                    blackout_steps = ~validity_seq.any(dim=-1)
+                    nominal_steps = (noise_mode_all[seq_start:seq_end].squeeze(-1) == 0) & ~blackout_steps
+                    alpha_per_step = alpha.mean(dim=-1)
+                    if nominal_steps.any():
+                        totals["alpha_nominal_sum"] += alpha_per_step[nominal_steps].sum().item()
+                        metric_counts["alpha_nominal"] += int(nominal_steps.sum().item())
+                    if blackout_steps.any():
+                        totals["alpha_blackout_sum"] += alpha_per_step[blackout_steps].sum().item()
+                        metric_counts["alpha_blackout"] += int(blackout_steps.sum().item())
 
         storage.clear()
 
-        mean_behavior = totals["behavior"] / max(1, count)
-        mean_belief_map = totals["belief_map"] / max(1, count)
+        update_count = max(1, metric_counts["updates"])
+        mean_behavior = totals["behavior"] / update_count
+        mean_belief_map = totals["belief_map"] / update_count
+        mean_privileged = totals["privileged"] / update_count
+        mean_latent = totals["latent"] / update_count
 
         return {
             "surrogate": mean_behavior,
             "value_loss": mean_belief_map,
             "behavior_loss": mean_behavior,
+            "map_rec_loss": mean_belief_map,
             "belief_map_loss": mean_belief_map,
-            "reconstruction_loss": mean_belief_map,
+            "priv_rec_loss": mean_privileged,
+            "latent_loss": mean_latent,
+            "base_lin_vel_rmse": (
+                totals["base_lin_vel_sq_error"] / max(1, metric_counts["base_lin_vel"])
+            )
+            ** 0.5,
+            "friction_rmse": (
+                totals["friction_sq_error"] / max(1, metric_counts["friction"])
+            )
+            ** 0.5,
+            "encoder_gate_alpha_nominal": (
+                totals["alpha_nominal_sum"] / max(1, metric_counts["alpha_nominal"])
+            ),
+            "encoder_gate_alpha_blackout": (
+                totals["alpha_blackout_sum"] / max(1, metric_counts["alpha_blackout"])
+            ),
+            "reconstruction_loss": mean_belief_map + 0.25 * mean_privileged,
         }
 
 

@@ -1,3 +1,7 @@
+from collections import OrderedDict
+from collections.abc import Mapping
+from typing import Any
+
 import torch
 import torch.nn as nn
 from rsl_rl.networks import EmpiricalNormalization
@@ -64,12 +68,19 @@ class TeacherActorCritic(nn.Module):
         act_cls = nn.LeakyReLU if activation.lower() == "leaky_relu" else nn.ELU
 
         self.actor_obs_normalization = actor_obs_normalization
+        self.critic_obs_normalization = critic_obs_normalization
         if actor_obs_normalization:
             self.prop_normalizer = EmpiricalNormalization(self.prop_dim)
             self.priv_normalizer = EmpiricalNormalization(self.priv_dim)
         else:
             self.prop_normalizer = nn.Identity()
             self.priv_normalizer = nn.Identity()
+        if critic_obs_normalization:
+            self.critic_prop_normalizer = EmpiricalNormalization(self.prop_dim)
+            self.critic_priv_normalizer = EmpiricalNormalization(self.priv_dim)
+        else:
+            self.critic_prop_normalizer = nn.Identity()
+            self.critic_priv_normalizer = nn.Identity()
 
         # g_e ([80, 60] -> 24 per foot = 96) & g_p ([64, 32] -> 24)
         self.extero_encoder = PerFootExteroEncoder(
@@ -169,22 +180,51 @@ class TeacherActorCritic(nn.Module):
 
     def evaluate(self, critic_obs, **kwargs):
         prop, extero, priv = self._split_obs(critic_obs)
-        prop_norm = self.prop_normalizer(prop)
-        priv_norm = self.priv_normalizer(priv)
+        prop_norm = self.critic_prop_normalizer(prop)
+        priv_norm = self.critic_priv_normalizer(priv)
         l_e = self.critic_extero_encoder(extero)
         l_p = self.critic_priv_encoder(priv_norm)
         return self.critic_mlp(torch.cat((prop_norm, l_e, l_p), dim=-1))
 
     def update_normalization(self, obs):
+        prop, _, priv = self._split_obs(obs)
         if self.actor_obs_normalization:
-            prop, _, priv = self._split_obs(obs)
             self.prop_normalizer.update(prop)
             self.priv_normalizer.update(priv)
+        if self.critic_obs_normalization:
+            self.critic_prop_normalizer.update(prop)
+            self.critic_priv_normalizer.update(priv)
+
+    def load_state_dict(
+        self,
+        state_dict: Mapping[str, Any],
+        strict: bool = True,
+        assign: bool = False,
+    ):
+        """Load older checkpoints by initializing absent critic normalizers from actor stats."""
+        compatible_state_dict = OrderedDict(state_dict)
+        metadata = getattr(state_dict, "_metadata", None)
+        if metadata is not None:
+            setattr(compatible_state_dict, "_metadata", metadata)
+
+        model_state_dict = super().state_dict()
+        normalizer_pairs = (
+            ("prop_normalizer.", "critic_prop_normalizer."),
+            ("priv_normalizer.", "critic_priv_normalizer."),
+        )
+        for actor_prefix, critic_prefix in normalizer_pairs:
+            for key, default_value in model_state_dict.items():
+                if key.startswith(critic_prefix) and key not in compatible_state_dict:
+                    actor_key = actor_prefix + key[len(critic_prefix) :]
+                    compatible_state_dict[key] = compatible_state_dict.get(actor_key, default_value)
+
+        return super().load_state_dict(compatible_state_dict, strict=strict, assign=assign)
 
 
 class StudentActorCritic(nn.Module):
     """Gated Recurrent Belief State Student Policy."""
 
+    is_recurrent = True
     num_feet = 4
     foot_latent_dim = 24
     extero_latent_dim = 96
@@ -309,25 +349,34 @@ class StudentActorCritic(nn.Module):
             p.requires_grad = False
         self.extero_encoder.load_state_dict(teacher.extero_encoder.state_dict())
         self.action_head.load_state_dict(teacher.action_head.state_dict())
+        for parameter in self.action_head.parameters():
+            parameter.requires_grad = False
 
     def _extract_inputs(self, obs):
         if hasattr(obs, "keys"):
             proprio = obs["proprioception"]
             extero = obs["exteroception"]
+            validity = obs.get("exteroception_validity")
+            if validity is None:
+                validity = torch.ones_like(extero)
         else:
             proprio = obs[..., : self.prop_dim]
             extero = obs[..., self.prop_dim : self.prop_dim + self.extero_dim]
-        return proprio, extero
+            validity = torch.ones_like(extero)
+        return proprio, extero, validity
 
     def _compute_belief_and_decode(
         self,
         prop_norm: torch.Tensor,
         extero: torch.Tensor,
+        validity: torch.Tensor,
         l_e: torch.Tensor,
         b_prime: torch.Tensor,
     ):
         # alpha = sigmoid(g_a(b'_t)), b_t = g_b(b'_t) + pad_24(l_t^e * alpha)
-        alpha = self.encoder_gate(b_prime)
+        valid_per_foot = validity.reshape(*validity.shape[:-1], self.num_feet, self.points_per_foot).any(dim=-1)
+        valid_latent = valid_per_foot.repeat_interleave(self.foot_latent_dim, dim=-1).to(extero.dtype)
+        alpha = self.encoder_gate(b_prime) * valid_latent
         gated_extero = l_e * alpha
         zero_pad = torch.zeros(
             (*gated_extero.shape[:-1], self.priv_latent_dim),
@@ -337,31 +386,43 @@ class StudentActorCritic(nn.Module):
         b_t = self.belief_proj(b_prime) + torch.cat((gated_extero, zero_pad), dim=-1)
 
         # Belief Decoder (gated skip connection + learned exteroceptive decoder)
-        valid_sample = (extero < 0.98).to(extero.dtype)
+        valid_sample = validity.to(extero.dtype)
+        safe_extero = torch.where(validity.bool(), extero, torch.zeros_like(extero))
         dec_alpha = self.decoder_gate(b_prime) * valid_sample
-        est_extero = (dec_alpha * extero + self.extero_decoder(b_prime)).clamp(-1.0, 1.0)
+        est_extero = (dec_alpha * safe_extero + self.extero_decoder(b_prime)).clamp(-1.0, 1.0)
         est_priv = self.priv_decoder(b_prime)
 
         actions = self.action_head(torch.cat((prop_norm, b_t), dim=-1))
-        return actions, est_extero, est_priv
+        return actions, est_extero, est_priv, b_t, alpha
 
     def _forward(self, obs):
-        proprio, extero = self._extract_inputs(obs)
+        proprio, extero, validity = self._extract_inputs(obs)
         prop_norm = self.prop_normalizer(proprio)
-        l_e = self.extero_encoder(extero)
+        safe_extero = torch.where(validity.bool(), extero, torch.zeros_like(extero))
+        l_e = self.extero_encoder(safe_extero)
         rnn_in = torch.cat((prop_norm, l_e), dim=-1).unsqueeze(0)
         b_prime, self.hidden = self.rnn(rnn_in, self.hidden)
         b_prime = b_prime.squeeze(0)
 
-        actions, est_extero, est_priv = self._compute_belief_and_decode(prop_norm, extero, l_e, b_prime)
+        actions, est_extero, est_priv, self.belief_state, self.encoder_gate_values = (
+            self._compute_belief_and_decode(prop_norm, extero, validity, l_e, b_prime)
+        )
         self.reconstruction = est_extero
         self.priv_reconstruction = est_priv
         return actions
 
-    def forward_sequence(self, proprio_seq: torch.Tensor, extero_seq: torch.Tensor, dones_seq: torch.Tensor):
+    def forward_sequence(
+        self,
+        proprio_seq: torch.Tensor,
+        extero_seq: torch.Tensor,
+        dones_seq: torch.Tensor,
+        validity_seq: torch.Tensor | None = None,
+    ):
+        validity = torch.ones_like(extero_seq) if validity_seq is None else validity_seq
         seq_len = proprio_seq.shape[0]
         prop_norm = self.prop_normalizer(proprio_seq)
-        l_e = self.extero_encoder(extero_seq)
+        safe_extero = torch.where(validity.bool(), extero_seq, torch.zeros_like(extero_seq))
+        l_e = self.extero_encoder(safe_extero)
         rnn_in = torch.cat((prop_norm, l_e), dim=-1)
 
         if not dones_seq.any():
@@ -376,10 +437,14 @@ class StudentActorCritic(nn.Module):
                     self.hidden = self.hidden * keep
             b_prime = torch.cat(outputs, dim=0)
 
-        actions, est_extero, est_priv = self._compute_belief_and_decode(prop_norm, extero_seq, l_e, b_prime)
+        actions, est_extero, est_priv, belief_state, alpha = self._compute_belief_and_decode(
+            prop_norm, extero_seq, validity, l_e, b_prime
+        )
         self.reconstruction = est_extero[-1]
         self.priv_reconstruction = est_priv[-1]
-        return actions, est_extero, est_priv
+        self.belief_state = belief_state[-1]
+        self.encoder_gate_values = alpha[-1]
+        return actions, est_extero, est_priv, belief_state, alpha
 
     def act(self, obs):
         return self._forward(obs)

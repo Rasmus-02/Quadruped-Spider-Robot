@@ -5,7 +5,7 @@
 
 import math
 
-from isaaclab.assets import ArticulationCfg, AssetBaseCfg, RigidObjectCfg
+from isaaclab.assets import ArticulationCfg, AssetBaseCfg
 from isaaclab.terrains import TerrainImporterCfg
 from isaaclab.terrains.config.rough import ROUGH_TERRAINS_CFG
 from isaaclab.sensors import ContactSensorCfg, RayCasterCfg, patterns
@@ -93,20 +93,6 @@ class QuadrupedspiderSceneCfg(InteractiveSceneCfg):
 
     # Robot articulation
     robot: ArticulationCfg = QUADRUPED_SPIDER_BASE_CFG.replace(prim_path="{ENV_REGEX_NS}/Robot")
-
-    # Single reusable collision block per env (excluded from height_scanner.mesh_prim_paths)
-    belief_obstacle = RigidObjectCfg(
-        prim_path="{ENV_REGEX_NS}/BeliefObstacle",
-        spawn=sim_utils.CuboidCfg(
-            size=(0.36, 0.46, 0.15),
-            rigid_props=sim_utils.RigidBodyPropertiesCfg(
-                kinematic_enabled=True,
-                disable_gravity=True,
-            ),
-            collision_props=sim_utils.CollisionPropertiesCfg(),
-        ),
-        init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, 0.0, -2.0)),
-    )
 
     # LiDAR RayCaster sensor to scan the ground (17x17 = 289 rays)
     height_scanner = RayCasterCfg(
@@ -249,20 +235,9 @@ class EventCfg:
         },
     )
 
-    reset_contact_belief_map = EventTerm(
-        func=custom_mdp.reset_contact_belief_map,
+    reset_exteroception_noise = EventTerm(
+        func=custom_mdp.reset_exteroception_noise,
         mode="reset",
-    )
-
-    # Invisible obstacles, only sensed by proprioception
-    randomize_hidden_belief_obstacles = EventTerm(
-        func=custom_mdp.randomize_hidden_belief_obstacles,
-        mode="reset",
-        params={
-            "active_probability": 0.65,
-            "x_range": (0.80, 1.40),
-            "y_range": (-0.35, 0.25),
-        },
     )
 
 

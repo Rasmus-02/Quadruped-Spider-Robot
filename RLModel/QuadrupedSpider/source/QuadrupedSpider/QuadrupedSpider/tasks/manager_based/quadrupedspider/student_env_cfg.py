@@ -48,6 +48,7 @@ class StudentObservationsCfg:
                 "noise_std": 0.005,
                 "dropout_prob": 0.03,
                 "blackout_prob": 0.02,
+                "outlier_prob": 0.03,
             },
             clip=(-1.0, 1.0),
         )
@@ -58,10 +59,30 @@ class StudentObservationsCfg:
             self.history_length = 0
 
     @configclass
+    class ExteroceptionValidityCfg(ObsGroup):
+        """Binary per-ray validity used by the student and its reconstruction loss."""
+        validity = ObsTerm(func=custom_mdp.student_scan_validity)
+
+        def __post_init__(self) -> None:
+            self.enable_corruption = False
+            self.concatenate_terms = True
+            self.history_length = 0
+
+    @configclass
+    class ScanNoiseModeCfg(ObsGroup):
+        """Episode noise mode for training diagnostics; not consumed by the student policy."""
+        mode = ObsTerm(func=custom_mdp.student_scan_noise_mode)
+
+        def __post_init__(self) -> None:
+            self.enable_corruption = False
+            self.concatenate_terms = True
+            self.history_length = 0
+
+    @configclass
     class TeacherExteroceptionCfg(ObsGroup):
-        """Contact-corrected 4x52 foot height scan (208 dims) used as reconstruction target."""
-        contact_corrected_height_grid = ObsTerm(
-            func=custom_mdp.contact_aware_foot_height_scan,
+        """Noiseless 4x52 foot height scan (208 dims) used as Teacher input and target."""
+        true_foot_scan = ObsTerm(
+            func=custom_mdp.foot_height_scan,
             params={
                 "sensor_cfg": SceneEntityCfg("height_scanner"),
                 "robot_cfg": SceneEntityCfg("robot"),
@@ -107,6 +128,8 @@ class StudentObservationsCfg:
 
     proprioception: ProprioceptionCfg = ProprioceptionCfg()
     exteroception: ExteroceptionCfg = ExteroceptionCfg()
+    exteroception_validity: ExteroceptionValidityCfg = ExteroceptionValidityCfg()
+    scan_noise_mode: ScanNoiseModeCfg = ScanNoiseModeCfg()
     teacher_exteroception: TeacherExteroceptionCfg = TeacherExteroceptionCfg()
     privileged: PrivilegedCfg = PrivilegedCfg()
 

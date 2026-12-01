@@ -6,7 +6,7 @@ from isaaclab.utils import configclass
 class QuadrupedSpiderDistillRunnerCfg(RslRlBaseRunnerCfg):
     class_name = "DistillationRunner"
 
-    num_steps_per_env = 24
+    num_steps_per_env = 48
     max_iterations = 2500
     save_interval = 50
     experiment_name = "Student"
@@ -22,6 +22,8 @@ class QuadrupedSpiderDistillRunnerCfg(RslRlBaseRunnerCfg):
         "critic": ["proprioception"],
         "proprioception": ["proprioception"],
         "exteroception": ["exteroception"],
+        "exteroception_validity": ["exteroception_validity"],
+        "scan_noise_mode": ["scan_noise_mode"],
         "teacher_exteroception": ["teacher_exteroception"],
         "privileged": ["privileged"],
     }
@@ -31,7 +33,8 @@ class QuadrupedSpiderDistillRunnerCfg(RslRlBaseRunnerCfg):
         class_name = "BeliefDistillationAlgorithm"
         lambda_bc = 1.0
         lambda_rec = 0.5
-        sequence_length = 10
+        lambda_latent = 0.1
+        sequence_length = 24
         learning_rate = 5e-4
         num_learning_epochs = 2
         max_grad_norm = 1.0

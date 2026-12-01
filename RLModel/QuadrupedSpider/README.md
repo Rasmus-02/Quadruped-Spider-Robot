@@ -94,28 +94,20 @@ observation size; a proprioception-only legacy checkpoint is rejected:
     --run_name belief_student
 ```
 
-The sensor casts a 31x31, 2.4m x 2.4m grid against `/World/ground` only. Contact sensors do not
-make objects visible to that scanner: they report foot contact locations and forces. The
-environment registers the scan in a rolling world-coordinate map, inserts measured contact
-heights, and retains those contact-derived cells as the robot moves. The map is cleared on
-episode reset. During teacher and student training, half of episode resets place one
-collision-enabled 5, 10, or 15 cm block in the robot's path; these blocks are not included in the
-raycaster targets. Play scripts disable these training props so a separately placed,
-sensor-invisible cube remains a held-out test.
+The height scanner reads the ground mesh only. The student receives its scan with episodic
+position/height noise, per-ray dropouts, Gaussian outliers, and occasional full-scan blackouts,
+plus proprioception including joint effort. A binary validity mask identifies missing rays without
+confusing them with valid terrain heights. The Teacher uses the same ground scan without student
+corruption as its input during distillation and as the map-reconstruction target. No synthetic
+scene props or contact-based terrain map updates are used.
 
-The student receives this full grid with simulated noise, dropouts, and blackouts, plus
-proprioception including joint effort (so contact cues can be estimated from onboard-like signals,
-not simulator contact labels). A recurrent encoder maintains the student's
-belief and decodes a full-grid perceived map. Distillation trains its actions against the
-teacher and its map against the persistent contact-corrected target. In `controll.py`, red dots
-show the current raw ground scan and green dots show the student's predicted map. An obstacle
-that the scanner cannot see should therefore appear in green only after the foot contacts it,
-and should remain in the map after the foot leaves.
+A recurrent encoder maintains the student's belief and decodes a full-grid perceived map.
+Distillation trains its actions against the Teacher and reconstructs the clean ground scan. In
+`controll.py`, red dots show the current raw ground scan and green dots show the student's
+predicted map.
 
 Both teacher and student checkpoints must be retrained after this observation/model change.
-Older checkpoints are not compatible with the new input and output dimensions. The contact-map
-behavior is an adaptation inspired by Miki et al.; it still requires a live simulation benchmark
-with an opaque-to-scan obstacle to verify contact height accuracy and retention.
+Older checkpoints are not compatible with the new input and output dimensions.
 
 ### Setup as Omniverse Extension (Optional)
 
