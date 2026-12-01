@@ -24,10 +24,19 @@ NUM_FOOT_SAMPLES = sum(FOOT_SCAN_COUNTS)  # 52 per foot, 208 total
 
 
 def _ordered_sensor_body_ids(sensor: ContactSensor, names: tuple[str, ...]) -> list[int]:
-    missing = [name for name in names if name not in sensor.body_names]
-    if missing:
-        raise ValueError(f"Missing contact sensor bodies {missing}. Available: {sensor.body_names}")
-    return [sensor.body_names.index(name) for name in names]
+    cache = getattr(sensor, "_ordered_body_ids_cache", None)
+    if cache is None:
+        cache = {}
+        sensor._ordered_body_ids_cache = cache
+
+    if names not in cache:
+        body_names = sensor.body_names
+        missing = [name for name in names if name not in body_names]
+        if missing:
+            raise ValueError(f"Missing contact sensor bodies {missing}. Available: {body_names}")
+        cache[names] = [body_names.index(name) for name in names]
+
+    return cache[names]
 
 
 def foot_contact_states(
@@ -140,8 +149,11 @@ def _get_foot_tip_positions_w(env: ManagerBasedRLEnv, robot_cfg: SceneEntityCfg 
     num_feet = len(FOOT_BODY_NAMES)
 
     # Project from the knee/tibia origin down to the spherical foot tip
-    tip_offset_local = torch.tensor([0.0, 0.0, -0.20], device=tibia_pos_w.device, dtype=tibia_pos_w.dtype)
-    tip_offset_local = tip_offset_local.view(1, 1, 3).expand(num_envs, num_feet, 3)
+    if not hasattr(env, "_foot_tip_offset_local"):
+        env._foot_tip_offset_local = torch.tensor(
+            [0.0, 0.0, -0.20], device=tibia_pos_w.device, dtype=tibia_pos_w.dtype
+        ).view(1, 1, 3)
+    tip_offset_local = env._foot_tip_offset_local.expand(num_envs, num_feet, 3)
     tip_offset_w = quat_apply(tibia_quat_w.reshape(-1, 4), tip_offset_local.reshape(-1, 3)).view(num_envs, num_feet, 3)
     return tibia_pos_w + tip_offset_w
 

@@ -41,12 +41,10 @@ def joint_rms_effort_above_continuous_limit(
     if not hasattr(env, "_torque_sq_ema") or env._torque_sq_ema.shape != effort_sq.shape:
         env._torque_sq_ema = effort_sq.clone()
     else:
-        reset_mask = env.episode_length_buf <= 1
-        if torch.any(reset_mask):
-            env._torque_sq_ema[reset_mask] = effort_sq[reset_mask]
-
+        reset_mask = (env.episode_length_buf <= 1).unsqueeze(-1)
         alpha = env.step_dt / (tau_window_s + env.step_dt)
-        env._torque_sq_ema = (1.0 - alpha) * env._torque_sq_ema + alpha * effort_sq
+        ema = (1.0 - alpha) * env._torque_sq_ema + alpha * effort_sq
+        env._torque_sq_ema = torch.where(reset_mask, effort_sq, ema)
 
     excess_sq = torch.clamp(env._torque_sq_ema - (limit ** 2), min=0.0)
     return torch.sum(excess_sq, dim=-1)
@@ -80,16 +78,23 @@ def feet_slide(
     """Penalize foot-tip planar velocity while the corresponding tibia is in contact."""
     contact_sensor: ContactSensor = env.scene.sensors[sensor_cfg.name]
     asset: Articulation = env.scene[asset_cfg.name]
-    body_names = ("Tibia_1", "Tibia_2", "Tibia_3", "Tibia_4")
-    missing_sensor = [name for name in body_names if name not in contact_sensor.body_names]
-    missing_asset = [name for name in body_names if name not in asset.data.body_names]
-    if missing_sensor or missing_asset:
-        raise ValueError(
-            f"Missing tibia bodies for feet_slide; sensor missing={missing_sensor}, articulation missing={missing_asset}."
+
+    if not hasattr(env, "_feet_slide_ids"):
+        body_names = ("Tibia_1", "Tibia_2", "Tibia_3", "Tibia_4")
+        sensor_names = contact_sensor.body_names
+        asset_names = asset.data.body_names
+        missing_sensor = [name for name in body_names if name not in sensor_names]
+        missing_asset = [name for name in body_names if name not in asset_names]
+        if missing_sensor or missing_asset:
+            raise ValueError(
+                f"Missing tibia bodies for feet_slide: sensor missing={missing_sensor}, articulation missing={missing_asset}."
+            )
+        env._feet_slide_ids = (
+            [sensor_names.index(name) for name in body_names],
+            [asset_names.index(name) for name in body_names],
         )
 
-    sensor_body_ids = [contact_sensor.body_names.index(name) for name in body_names]
-    asset_body_ids = [asset.data.body_names.index(name) for name in body_names]
+    sensor_body_ids, asset_body_ids = env._feet_slide_ids
     contacts = (
         contact_sensor.data.net_forces_w_history[:, :, sensor_body_ids, :]
         .norm(dim=-1)
@@ -99,8 +104,11 @@ def feet_slide(
     body_lin_vel_w = asset.data.body_link_lin_vel_w[:, asset_body_ids, :]
     body_ang_vel_w = asset.data.body_link_ang_vel_w[:, asset_body_ids, :]
     body_quat_w = asset.data.body_link_quat_w[:, asset_body_ids, :]
-    tip_offset_local = torch.tensor([0.0, 0.0, -0.20], device=body_lin_vel_w.device, dtype=body_lin_vel_w.dtype)
-    tip_offset_local = tip_offset_local.view(1, 1, 3).expand_as(body_lin_vel_w)
+    if not hasattr(env, "_feet_slide_tip_offset"):
+        env._feet_slide_tip_offset = torch.tensor(
+            [0.0, 0.0, -0.20], device=body_lin_vel_w.device, dtype=body_lin_vel_w.dtype
+        ).view(1, 1, 3)
+    tip_offset_local = env._feet_slide_tip_offset.expand_as(body_lin_vel_w)
     tip_offset_w = quat_apply(body_quat_w.reshape(-1, 4), tip_offset_local.reshape(-1, 3)).view_as(body_lin_vel_w)
     tip_velocity_w = body_lin_vel_w + torch.cross(body_ang_vel_w, tip_offset_w, dim=-1)
     return torch.sum(tip_velocity_w[..., :2].norm(dim=-1) * contacts, dim=1)
