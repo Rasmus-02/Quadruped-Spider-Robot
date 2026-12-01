@@ -17,6 +17,7 @@ from isaaclab.managers import EventTermCfg as EventTerm
 from isaaclab.managers import ObservationGroupCfg as ObsGroup
 from isaaclab.managers import ObservationTermCfg as ObsTerm
 from isaaclab.managers import RewardTermCfg as RewTerm
+from isaaclab.managers import CurriculumTermCfg as CurrTerm
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
 from isaaclab.scene import InteractiveSceneCfg
@@ -86,7 +87,7 @@ class QuadrupedspiderSceneCfg(InteractiveSceneCfg):
         prim_path="/World/ground",
         terrain_type="generator",
         terrain_generator=ROUGH_TERRAINS_CFG,
-        max_init_terrain_level=5,
+        max_init_terrain_level=0,
         collision_group=-1,
     )
 
@@ -259,21 +260,66 @@ class RewardsCfg:
     # Velocity tracking
     target_lin_vel_xy = RewTerm(
         func=mdp.track_lin_vel_xy_exp,
-        weight=5.0,
+        weight=2.5,
         params={"command_name": "base_velocity", "std": 0.5, "asset_cfg": SceneEntityCfg("robot")},
     )
     target_ang_vel_z = RewTerm(
         func=mdp.track_ang_vel_z_exp,
-        weight=2.5,
+        weight=1.25,
         params={"command_name": "base_velocity", "std": 0.3, "asset_cfg": SceneEntityCfg("robot")},
     )
 
     ## Posture and stability
     # ========================================================
+    # Suppress vertical launching and bouncing (When "running" it otherwise just jumps forward).
+    lin_vel_z_l2 = RewTerm(func=mdp.lin_vel_z_l2, weight=-2.0)
+    # Keep the base near its nominal height above local terrain.
+    base_height_l2 = RewTerm(
+        func=mdp.base_height_l2,
+        weight=-0.5,
+        params={
+            "target_height": 0.28,
+            "asset_cfg": SceneEntityCfg("robot"),
+            "sensor_cfg": SceneEntityCfg("height_scanner"),
+        },
+    )
+    # Penalize feet slipping.
+    feet_slide = RewTerm(
+        func=custom_mdp.feet_slide,
+        weight=-0.5,
+        params={
+            "sensor_cfg": SceneEntityCfg("contact_forces", body_names="Tibia_[1-4]"),
+            "asset_cfg": SceneEntityCfg("robot", body_names="Tibia_[1-4]"),
+        },
+    )
+    # Discourage chassis or femur collisions with the terrain.
+    undesired_contacts = RewTerm(
+        func=mdp.undesired_contacts,
+        weight=-1.5,
+        params={
+            "sensor_cfg": SceneEntityCfg(
+                "contact_forces",
+                body_names=["base_link", "Femur_1", "Femur_2", "Femur_3", "Femur_4"],
+            ),
+            "threshold": 1.0,
+        },
+    )
     # Large action commands
     action_l2 = RewTerm(
         func=mdp.action_l2,
         weight=-0.005,
+    )
+    # Penalize instantaneous torque to discourage impulsive jumping actions.
+    dof_torques_l2 = RewTerm(
+        func=mdp.joint_torques_l2,
+        weight=-1.5e-4,
+        params={"asset_cfg": SceneEntityCfg("robot")},
+    )
+    # Penalize rapid joint acceleration for smoother motion.
+    dof_acc_l2 = RewTerm(
+        func=mdp.joint_acc_l2,
+        weight=-2.5e-7,
+        params={"asset_cfg": SceneEntityCfg("robot")},
     )
     # Penalize joints exceeding the 5 Nm continuous rating
     continuous_torque_limit = RewTerm(
@@ -323,6 +369,13 @@ class TerminationsCfg:
     )
 
 
+@configclass
+class CurriculumCfg:
+    """Terrain curriculum terms for the MDP."""
+
+    terrain_levels = CurrTerm(func=mdp.terrain_levels_vel)
+
+
 # =====================================================================================
 # Environment configuration
 # =====================================================================================
@@ -342,12 +395,19 @@ class QuadrupedspiderEnvCfg(ManagerBasedRLEnvCfg):
     # MDP reward and termination settings
     rewards: RewardsCfg = RewardsCfg()
     terminations: TerminationsCfg = TerminationsCfg()
+    curriculum: CurriculumCfg = CurriculumCfg()
 
     def __post_init__(self) -> None:
         """Post initialization."""
         # Timings
         self.decimation = 4
         self.episode_length_s = 10.0
+
+        if getattr(self.curriculum, "terrain_levels", None) is not None:
+            if self.scene.terrain.terrain_generator is not None:
+                self.scene.terrain.terrain_generator.curriculum = True
+        elif self.scene.terrain.terrain_generator is not None:
+            self.scene.terrain.terrain_generator.curriculum = False
 
         # Viewport camera
         self.viewer.eye = (2.5, 2.5, 1.8)
