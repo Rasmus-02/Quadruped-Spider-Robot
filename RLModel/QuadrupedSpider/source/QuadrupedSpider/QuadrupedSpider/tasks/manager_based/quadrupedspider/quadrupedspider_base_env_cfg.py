@@ -30,7 +30,7 @@ from . import mdp as custom_mdp
 
 QUADRUPED_SPIDER_BASE_CFG = ArticulationCfg(
     spawn=sim_utils.UsdFileCfg(
-        usd_path="/home/rasmus/Robotics/MastersThesis/RLModel/QuadrupedSpiderV2_125femur_150tibia.usd",
+        usd_path="/home/rasmus/Robotics/MastersThesis/RLModel/QuadrupedSpiderV2.5.usd",
         rigid_props=sim_utils.RigidBodyPropertiesCfg(
             rigid_body_enabled=True,
             max_linear_velocity=1000.0,
