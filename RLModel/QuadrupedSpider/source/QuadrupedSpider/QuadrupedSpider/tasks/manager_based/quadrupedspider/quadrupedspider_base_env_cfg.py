@@ -8,7 +8,7 @@ import math
 from isaaclab.assets import ArticulationCfg, AssetBaseCfg, RigidObjectCfg
 from isaaclab.terrains import TerrainImporterCfg
 from isaaclab.terrains.config.rough import ROUGH_TERRAINS_CFG
-from isaaclab.sensors import RayCasterCfg, patterns
+from isaaclab.sensors import ContactSensorCfg, RayCasterCfg, patterns
 import isaaclab.sim as sim_utils
 from isaaclab.actuators import ImplicitActuatorCfg
 from isaaclab.envs import ManagerBasedRLEnvCfg, mdp
@@ -38,6 +38,7 @@ QUADRUPED_SPIDER_BASE_CFG = ArticulationCfg(
             max_depenetration_velocity=10.0,
             enable_gyroscopic_forces=True,
         ),
+        activate_contact_sensors=True,
         articulation_props=sim_utils.ArticulationRootPropertiesCfg(
             enabled_self_collisions=False,
             solver_position_iteration_count=4,
@@ -64,7 +65,7 @@ QUADRUPED_SPIDER_BASE_CFG = ArticulationCfg(
             effort_limit_sim=14.0,
             velocity_limit_sim=33.0,
             stiffness=25.0,
-            damping=0.8,
+            damping=1.5,
             armature=0.008,
         ),
     },
@@ -110,9 +111,15 @@ class QuadrupedspiderSceneCfg(InteractiveSceneCfg):
     height_scanner = RayCasterCfg(
         prim_path="{ENV_REGEX_NS}/Robot/base_link",
         ray_alignment="yaw",
-        pattern_cfg=patterns.GridPatternCfg(size=(1.8, 1.8), resolution=0.11),
+        pattern_cfg=patterns.GridPatternCfg(size=(2.8, 2.8), resolution=0.10),
         debug_vis=False,
         mesh_prim_paths=["/World/ground"],
+    )
+
+    contact_forces = ContactSensorCfg(
+        prim_path="{ENV_REGEX_NS}/Robot/.*",
+        history_length=3,
+        track_air_time=True,
     )
 
     tof_sensor = RayCasterCfg(
@@ -346,7 +353,7 @@ class QuadrupedspiderEnvCfg(ManagerBasedRLEnvCfg):
         self.viewer.eye = (2.5, 2.5, 1.8)
         self.viewer.lookat = (0.0, 0.0, 0.05)
 
-        # Simulation physics stepping (120 Hz PhysX / 30 Hz policy)
-        self.sim.dt = 1 / 120
+        # Simulation physics stepping (200 Hz PhysX / 50 Hz policy)
+        self.sim.dt = 1 / 200
         self.sim.render_interval = self.decimation
         self.sim.physx.enable_external_forces_every_iteration = True
