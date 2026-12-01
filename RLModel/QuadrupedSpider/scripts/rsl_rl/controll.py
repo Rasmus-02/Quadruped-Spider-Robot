@@ -141,7 +141,7 @@ class RosTeleopNode(Node):
             lin_y = 0.0 if abs(lin_y) < deadzone else lin_y
             ang_z = 0.0 if abs(ang_z) < deadzone else ang_z
 
-            self.cmd_vel = [lin_x, lin_y, ang_z]
+            self.cmd_vel = [lin_x * 1.4, lin_y * 1.4, ang_z * 2.0]
 
 
 @hydra_task_config(args_cli.task, args_cli.agent)

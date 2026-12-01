@@ -245,18 +245,19 @@ class EventCfg:
 class CommandsCfg:
     """Command specifications for the MDP."""
 
-    base_velocity = UniformVelocityCommandCfg(
+    base_velocity = custom_mdp.OmniVelocityCommandCfg(
         asset_name="robot",
         resampling_time_range=(10.0, 10.0),
         rel_standing_envs=0.1,
-        rel_heading_envs=0.95,
+        rel_turn_in_place_envs=0.15,
+        rel_heading_envs=0.75,
         heading_command=True,
         heading_control_stiffness=1.0,
         debug_vis=False,
         ranges=UniformVelocityCommandCfg.Ranges(
-            lin_vel_x=(-1.0, 1.0),
-            lin_vel_y=(-1.0, 1.0),
-            ang_vel_z=(-1.5, 1.5),
+            lin_vel_x=(-1.4, 1.4),
+            lin_vel_y=(-1.4, 1.4),
+            ang_vel_z=(-2.0, 2.0),
             heading=(-math.pi, math.pi),
         ),
     )
@@ -273,13 +274,13 @@ class RewardsCfg:
     # Velocity tracking
     target_lin_vel_xy = RewTerm(
         func=mdp.track_lin_vel_xy_exp,
-        weight=2.5,
-        params={"command_name": "base_velocity", "std": 0.5, "asset_cfg": SceneEntityCfg("robot")},
+        weight=3.2,
+        params={"command_name": "base_velocity", "std": 0.4, "asset_cfg": SceneEntityCfg("robot")},
     )
     target_ang_vel_z = RewTerm(
         func=mdp.track_ang_vel_z_exp,
-        weight=1.25,
-        params={"command_name": "base_velocity", "std": 0.3, "asset_cfg": SceneEntityCfg("robot")},
+        weight=1.6,
+        params={"command_name": "base_velocity", "std": 0.35, "asset_cfg": SceneEntityCfg("robot")},
     )
 
     ## Posture and stability
@@ -358,7 +359,31 @@ class RewardsCfg:
     # Smoothness regularization (Prevents jittery movement)
     action_rate = RewTerm(
         func=mdp.action_rate_l2,
-        weight=-0.04,
+        weight=-0.012,
+    )
+    # Keep all four feet planted while the velocity command is near zero.
+    stand_still_contacts = RewTerm(
+        func=custom_mdp.stand_still_missing_contacts,
+        weight=-0.8,
+        params={
+            "command_name": "base_velocity",
+            "sensor_cfg": SceneEntityCfg("contact_forces"),
+        },
+    )
+    # Suppress residual joint motion only when standing still.
+    stand_still_joint_vel = RewTerm(
+        func=custom_mdp.stand_still_joint_vel_l2,
+        weight=-0.05,
+        params={
+            "command_name": "base_velocity",
+            "asset_cfg": SceneEntityCfg("robot"),
+        },
+    )
+    # Penalize mechanical power without directly restricting swing speed.
+    joint_power = RewTerm(
+        func=custom_mdp.joint_power_l1,
+        weight=-3.0e-4,
+        params={"asset_cfg": SceneEntityCfg("robot")},
     )
 
 

@@ -112,3 +112,53 @@ def feet_slide(
     tip_offset_w = quat_apply(body_quat_w.reshape(-1, 4), tip_offset_local.reshape(-1, 3)).view_as(body_lin_vel_w)
     tip_velocity_w = body_lin_vel_w + torch.cross(body_ang_vel_w, tip_offset_w, dim=-1)
     return torch.sum(tip_velocity_w[..., :2].norm(dim=-1) * contacts, dim=1)
+
+
+def stand_still_missing_contacts(
+    env: ManagerBasedRLEnv,
+    command_name: str,
+    sensor_cfg: SceneEntityCfg,
+    lin_threshold: float = 0.05,
+    ang_threshold: float = 0.05,
+    contact_threshold: float = 1.0,
+) -> torch.Tensor:
+    """Penalize lifted feet when the robot is commanded to stand still."""
+    cmd = env.command_manager.get_command(command_name)
+    is_standing = (torch.linalg.vector_norm(cmd[:, :2], dim=-1) < lin_threshold) & (cmd[:, 2].abs() < ang_threshold)
+    sensor: ContactSensor = env.scene.sensors[sensor_cfg.name]
+    if not hasattr(env, "_stand_foot_sensor_ids"):
+        body_names = ("Tibia_1", "Tibia_2", "Tibia_3", "Tibia_4")
+        sensor_names = sensor.body_names
+        missing_sensor = [name for name in body_names if name not in sensor_names]
+        if missing_sensor:
+            raise ValueError(f"Missing foot bodies for stand-still contact reward: {missing_sensor}.")
+        env._stand_foot_sensor_ids = [sensor_names.index(name) for name in body_names]
+    forces = sensor.data.net_forces_w[:, env._stand_foot_sensor_ids]
+    in_contact = (torch.linalg.vector_norm(forces, dim=-1) > contact_threshold).to(forces.dtype)
+    missing_contacts = 4.0 - in_contact.sum(dim=-1)
+    return missing_contacts * is_standing.to(forces.dtype)
+
+
+def stand_still_joint_vel_l2(
+    env: ManagerBasedRLEnv,
+    command_name: str,
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+    lin_threshold: float = 0.05,
+    ang_threshold: float = 0.05,
+) -> torch.Tensor:
+    """Penalize joint motion when the robot is commanded to stand still."""
+    cmd = env.command_manager.get_command(command_name)
+    is_standing = (torch.linalg.vector_norm(cmd[:, :2], dim=-1) < lin_threshold) & (cmd[:, 2].abs() < ang_threshold)
+    asset: Articulation = env.scene[asset_cfg.name]
+    joint_vel_sq = torch.sum(torch.square(asset.data.joint_vel[:, asset_cfg.joint_ids]), dim=-1)
+    return joint_vel_sq * is_standing.to(joint_vel_sq.dtype)
+
+
+def joint_power_l1(
+    env: ManagerBasedRLEnv,
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+) -> torch.Tensor:
+    """Penalize mechanical power draw across all joints."""
+    asset: Articulation = env.scene[asset_cfg.name]
+    power = torch.abs(asset.data.applied_torque[:, asset_cfg.joint_ids] * asset.data.joint_vel[:, asset_cfg.joint_ids])
+    return torch.sum(power, dim=-1)
