@@ -69,25 +69,28 @@ def undesired_contact_states(
     return (torch.linalg.vector_norm(forces, dim=-1) > threshold).to(forces.dtype)
 
 
+def _randomization_cache(env: ManagerBasedRLEnv, name: str, shape: tuple[int, ...], description: str) -> torch.Tensor:
+    cache = getattr(env, name, None)
+    if cache is not None:
+        return cache
+    if not hasattr(env, "observation_manager"):
+        return torch.zeros(shape, device=env.device)
+    raise RuntimeError(f"{description} cache is unavailable; its randomization event did not run.")
+
+
 def foot_friction(env: ManagerBasedRLEnv) -> torch.Tensor:
     """Return cached per-foot static friction coefficients."""
-    if not hasattr(env, "_foot_friction"):
-        raise RuntimeError("Foot friction cache is unavailable; randomization event did not run.")
-    return env._foot_friction
+    return _randomization_cache(env, "_foot_friction", (env.num_envs, 4), "Foot friction")
 
 
 def base_mass_offset(env: ManagerBasedRLEnv) -> torch.Tensor:
     """Return cached randomized payload mass offset on the base link."""
-    if not hasattr(env, "_base_mass_offset"):
-        raise RuntimeError("Base mass cache is unavailable; randomization event did not run.")
-    return env._base_mass_offset
+    return _randomization_cache(env, "_base_mass_offset", (env.num_envs, 1), "Base mass")
 
 
 def external_wrench(env: ManagerBasedRLEnv) -> torch.Tensor:
     """Return the cached base-frame external force and torque on the chassis."""
-    if not hasattr(env, "_external_wrench_b"):
-        raise RuntimeError("External wrench cache is unavailable; randomization state was not initialized.")
-    return env._external_wrench_b
+    return _randomization_cache(env, "_external_wrench_b", (env.num_envs, 6), "External wrench")
 
 
 def foot_air_time(env: ManagerBasedRLEnv, sensor_cfg: SceneEntityCfg) -> torch.Tensor:
@@ -258,9 +261,12 @@ def _ensure_student_noise_state(env: ManagerBasedRLEnv) -> None:
         )
     if not hasattr(env, "_student_scan_validity_step"):
         env._student_scan_validity_step = -1
+    if not hasattr(env, "_blackout_steps_left"):
+        env._blackout_steps_left = torch.zeros(env.num_envs, dtype=torch.long, device=env.device)
 
 
 def student_scan_validity(env: ManagerBasedRLEnv) -> torch.Tensor:
+    _ensure_student_noise_state(env)
     if env._student_scan_validity_step != int(env.common_step_counter):
         raise RuntimeError("Student scan validity must be evaluated after corrupted_height_scan.")
     return env._student_scan_validity.to(dtype=torch.float32)
@@ -280,6 +286,8 @@ def reset_exteroception_noise(env: ManagerBasedRLEnv, env_ids: torch.Tensor | No
         ids = env_ids.to(device=env.device, dtype=torch.long)
     if ids.numel() == 0:
         return
+
+    env._blackout_steps_left[ids] = 0
 
     # Select 60% nominal (0), 30% offset (1), 10% noisy (2) per episode
     n = ids.numel()
@@ -309,7 +317,8 @@ def corrupted_height_scan(
     offset: float = 0.35,
     noise_std: float = 0.005,
     dropout_prob: float = 0.03,
-    blackout_prob: float = 0.02,
+    blackout_prob: float = 0.005,
+    blackout_duration_steps: tuple[int, int] = (25, 100),
     outlier_prob: float = 0.03,
 ) -> torch.Tensor:
     """Height scan corruption with separate ray dropouts, blackouts, and Gaussian outliers."""
@@ -319,6 +328,7 @@ def corrupted_height_scan(
 
     # Clean mode for diagnostic visualization (--disable_scan_corruption)
     if noise_std <= 0.0 and dropout_prob <= 0.0 and blackout_prob <= 0.0 and outlier_prob <= 0.0:
+        env._blackout_steps_left.zero_()
         clean_scan = foot_height_scan(env, sensor_cfg, robot_cfg, offset=offset)
         hits_w = sensor.data.ray_hits_w
         valid_grid = torch.isfinite(hits_w).all(dim=-1).view(env.num_envs, num_y, num_x)
@@ -341,9 +351,10 @@ def corrupted_height_scan(
     z0 = 0.004
     z1 = torch.where(modes == 2, 0.10, noise_std)
     z2 = torch.where(modes == 2, 0.10, 0.01)
-    # z3 (per-step foot Z std) keeps nominal jitter between 0.005 and 0.01 m.
+    # z3 (per-step foot Z std) keeps nominal and offset modes steady.
     z3_nominal = 0.005 + 0.005 * torch.rand((num_envs, 1, 1), device=device)
-    z3 = torch.where(modes == 0, z3_nominal, torch.where(modes == 1, 0.10, 0.30))
+    z3_offset = 0.01 + 0.02 * torch.rand((num_envs, 1, 1), device=device)
+    z3 = torch.where(modes == 0, z3_nominal, torch.where(modes == 1, z3_offset, 0.30))
     z4 = torch.where(modes == 0, 0.03, torch.where(modes == 1, 0.10, 0.30))
     z5 = torch.where(modes == 2, 0.30, outlier_prob)
 
@@ -380,9 +391,19 @@ def corrupted_height_scan(
     scan_validity = sampled_valid
 
     if blackout_prob > 0.0:
-        blackout = torch.rand((num_envs, 1), device=device) < blackout_prob
+        min_steps, max_steps = blackout_duration_steps
+        if min_steps < 1 or max_steps < min_steps:
+            raise ValueError(f"Invalid blackout duration range: {blackout_duration_steps}")
+        countdown = env._blackout_steps_left
+        triggered = (countdown == 0) & (torch.rand((num_envs,), device=device) < blackout_prob)
+        durations = torch.randint(min_steps, max_steps + 1, (num_envs,), device=device)
+        countdown = torch.where(triggered, durations, countdown)
+        blackout = (countdown > 0).unsqueeze(-1)
+        env._blackout_steps_left = torch.clamp(countdown - 1, min=0)
         heights = torch.where(blackout, torch.ones_like(heights), heights)
         scan_validity = scan_validity & ~blackout
+    else:
+        env._blackout_steps_left.zero_()
 
     if dropout_prob > 0.0:
         dropout = torch.rand_like(heights) < dropout_prob

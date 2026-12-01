@@ -88,21 +88,21 @@ def randomize_base_mass(
         raise ValueError(f"Missing base_link for mass randomization. Available: {body_names}")
     base_id = body_names.index("base_link")
 
-    offset = torch.empty((len(ids), 1), device=env.device).uniform_(*mass_distribution_params)
-    default_mass = asset.data.default_mass[ids, base_id]
+    offset = torch.empty((len(ids), 1), device="cpu").uniform_(*mass_distribution_params)
+    default_mass = asset.data.default_mass.cpu()[ids_cpu, base_id]
     offset[:, 0] = torch.maximum(offset[:, 0], 1e-6 - default_mass)
     randomized_mass = default_mass + offset[:, 0]
 
     masses = asset.root_physx_view.get_masses()
-    masses[ids_cpu, base_id] = randomized_mass.cpu()
+    masses[ids_cpu, base_id] = randomized_mass
     asset.root_physx_view.set_masses(masses, ids_cpu)
 
     inertias = asset.root_physx_view.get_inertias()
-    default_inertia = asset.data.default_inertia[ids, base_id].cpu()
-    scale = (randomized_mass / default_mass).cpu()
+    default_inertia = asset.data.default_inertia.cpu()[ids_cpu, base_id]
+    scale = randomized_mass / default_mass
     inertias[ids_cpu, base_id] = default_inertia * scale[:, None]
     asset.root_physx_view.set_inertias(inertias, ids_cpu)
-    env._base_mass_offset[ids, 0] = offset[:, 0]
+    env._base_mass_offset[ids, 0] = offset[:, 0].to(env.device)
 
 
 def toggle_base_external_wrench(

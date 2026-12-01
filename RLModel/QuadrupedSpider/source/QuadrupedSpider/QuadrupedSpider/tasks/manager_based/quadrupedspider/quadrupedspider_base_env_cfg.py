@@ -288,7 +288,7 @@ class RewardsCfg:
     lin_vel_z_l2 = RewTerm(func=mdp.lin_vel_z_l2, weight=-2.0)
     # Keep the base near its nominal height above local terrain.
     base_height_l2 = RewTerm(
-        func=mdp.base_height_l2,
+        func=custom_mdp.base_height_l2,
         weight=-0.5,
         params={
             "target_height": 0.28,
@@ -416,11 +416,10 @@ class QuadrupedspiderEnvCfg(ManagerBasedRLEnvCfg):
         self.decimation = 4
         self.episode_length_s = 10.0
 
-        if getattr(self.curriculum, "terrain_levels", None) is not None:
-            if self.scene.terrain.terrain_generator is not None:
-                self.scene.terrain.terrain_generator.curriculum = True
-        elif self.scene.terrain.terrain_generator is not None:
-            self.scene.terrain.terrain_generator.curriculum = False
+        if self.scene.terrain.terrain_generator is not None:
+            self.scene.terrain.terrain_generator = self.scene.terrain.terrain_generator.replace(
+                curriculum=getattr(self.curriculum, "terrain_levels", None) is not None
+            )
 
         # Viewport camera
         self.viewer.eye = (2.5, 2.5, 1.8)

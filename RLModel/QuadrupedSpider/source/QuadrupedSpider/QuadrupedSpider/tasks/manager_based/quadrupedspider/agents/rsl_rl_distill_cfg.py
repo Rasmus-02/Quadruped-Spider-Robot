@@ -21,6 +21,7 @@ class QuadrupedSpiderDistillRunnerCfg(RslRlBaseRunnerCfg):
         "policy": ["proprioception"],
         "critic": ["proprioception"],
         "proprioception": ["proprioception"],
+        "teacher_proprioception": ["teacher_proprioception"],
         "exteroception": ["exteroception"],
         "exteroception_validity": ["exteroception_validity"],
         "scan_noise_mode": ["scan_noise_mode"],

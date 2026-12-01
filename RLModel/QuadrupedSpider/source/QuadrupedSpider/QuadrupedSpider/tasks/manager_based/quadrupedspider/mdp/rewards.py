@@ -11,8 +11,8 @@ import torch
 
 from isaaclab.assets import Articulation
 from isaaclab.managers import SceneEntityCfg
-from isaaclab.sensors import ContactSensor
-from isaaclab.utils.math import wrap_to_pi
+from isaaclab.sensors import ContactSensor, RayCaster
+from isaaclab.utils.math import quat_apply, wrap_to_pi
 
 if TYPE_CHECKING:
     from isaaclab.envs import ManagerBasedRLEnv
@@ -41,7 +41,7 @@ def joint_rms_effort_above_continuous_limit(
     if not hasattr(env, "_torque_sq_ema") or env._torque_sq_ema.shape != effort_sq.shape:
         env._torque_sq_ema = effort_sq.clone()
     else:
-        reset_mask = env.episode_length_buf == 0
+        reset_mask = env.episode_length_buf <= 1
         if torch.any(reset_mask):
             env._torque_sq_ema[reset_mask] = effort_sq[reset_mask]
 
@@ -52,19 +52,55 @@ def joint_rms_effort_above_continuous_limit(
     return torch.sum(excess_sq, dim=-1)
 
 
+def base_height_l2(
+    env: ManagerBasedRLEnv,
+    target_height: float,
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+    sensor_cfg: SceneEntityCfg = SceneEntityCfg("height_scanner"),
+    local_radius: float = 0.5,
+) -> torch.Tensor:
+    """Penalize base height relative to finite terrain hits near the scanner."""
+    asset: Articulation = env.scene[asset_cfg.name]
+    sensor: RayCaster = env.scene.sensors[sensor_cfg.name]
+    hits_w = sensor.data.ray_hits_w
+    scanner_xy = sensor.data.pos_w[:, None, :2]
+    within_radius = torch.sum(torch.square(hits_w[..., :2] - scanner_xy), dim=-1) <= local_radius**2
+    valid_hits = torch.isfinite(hits_w).all(dim=-1) & within_radius
+    hit_count = valid_hits.sum(dim=-1)
+    local_ground_z = torch.where(valid_hits, hits_w[..., 2], 0.0).sum(dim=-1) / hit_count.clamp_min(1)
+    height_error = asset.data.root_pos_w[:, 2] - (target_height + local_ground_z)
+    return torch.where(hit_count > 0, torch.square(height_error), torch.zeros_like(height_error))
+
+
 def feet_slide(
     env: ManagerBasedRLEnv,
     sensor_cfg: SceneEntityCfg,
     asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
 ) -> torch.Tensor:
-    """Penalize foot planar velocity while the corresponding tibia is in contact."""
+    """Penalize foot-tip planar velocity while the corresponding tibia is in contact."""
     contact_sensor: ContactSensor = env.scene.sensors[sensor_cfg.name]
+    asset: Articulation = env.scene[asset_cfg.name]
+    body_names = ("Tibia_1", "Tibia_2", "Tibia_3", "Tibia_4")
+    missing_sensor = [name for name in body_names if name not in contact_sensor.body_names]
+    missing_asset = [name for name in body_names if name not in asset.data.body_names]
+    if missing_sensor or missing_asset:
+        raise ValueError(
+            f"Missing tibia bodies for feet_slide; sensor missing={missing_sensor}, articulation missing={missing_asset}."
+        )
+
+    sensor_body_ids = [contact_sensor.body_names.index(name) for name in body_names]
+    asset_body_ids = [asset.data.body_names.index(name) for name in body_names]
     contacts = (
-        contact_sensor.data.net_forces_w_history[:, :, sensor_cfg.body_ids, :]
+        contact_sensor.data.net_forces_w_history[:, :, sensor_body_ids, :]
         .norm(dim=-1)
         .max(dim=1)[0]
         > 1.0
     )
-    asset: Articulation = env.scene[asset_cfg.name]
-    body_vel = asset.data.body_lin_vel_w[:, asset_cfg.body_ids, :2]
-    return torch.sum(body_vel.norm(dim=-1) * contacts, dim=1)
+    body_lin_vel_w = asset.data.body_link_lin_vel_w[:, asset_body_ids, :]
+    body_ang_vel_w = asset.data.body_link_ang_vel_w[:, asset_body_ids, :]
+    body_quat_w = asset.data.body_link_quat_w[:, asset_body_ids, :]
+    tip_offset_local = torch.tensor([0.0, 0.0, -0.20], device=body_lin_vel_w.device, dtype=body_lin_vel_w.dtype)
+    tip_offset_local = tip_offset_local.view(1, 1, 3).expand_as(body_lin_vel_w)
+    tip_offset_w = quat_apply(body_quat_w.reshape(-1, 4), tip_offset_local.reshape(-1, 3)).view_as(body_lin_vel_w)
+    tip_velocity_w = body_lin_vel_w + torch.cross(body_ang_vel_w, tip_offset_w, dim=-1)
+    return torch.sum(tip_velocity_w[..., :2].norm(dim=-1) * contacts, dim=1)

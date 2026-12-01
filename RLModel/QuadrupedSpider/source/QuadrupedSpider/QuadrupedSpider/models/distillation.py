@@ -17,6 +17,7 @@ class DistillationRolloutBuffer:
 
         keep_groups = (
             "proprioception",
+            "teacher_proprioception",
             "exteroception",
             "exteroception_validity",
             "scan_noise_mode",
@@ -81,6 +82,10 @@ class NativeBeliefDistillation(Distillation):
 
         if hasattr(self.student, "load_from_teacher"):
             self.student.load_from_teacher(self.teacher)
+        self.optimizer = torch.optim.Adam(
+            [parameter for parameter in self.student.parameters() if parameter.requires_grad],
+            lr=self.learning_rate,
+        )
 
         self.lambda_bc = lambda_bc
         self.lambda_rec = lambda_rec
@@ -101,7 +106,7 @@ class NativeBeliefDistillation(Distillation):
 
     def _build_teacher_obs(self, obs):
         return {
-            "proprioception": obs["proprioception"],
+            "proprioception": obs.get("teacher_proprioception", obs["proprioception"]),
             "exteroception": obs.get("teacher_exteroception", obs["exteroception"]),
             "privileged": obs["privileged"],
         }
@@ -145,6 +150,8 @@ class NativeBeliefDistillation(Distillation):
             "base_lin_vel_sq_error": 0.0,
             "friction_sq_error": 0.0,
             "alpha_nominal_sum": 0.0,
+            "alpha_offset_sum": 0.0,
+            "alpha_noisy_sum": 0.0,
             "alpha_blackout_sum": 0.0,
         }
         metric_counts = {
@@ -152,10 +159,17 @@ class NativeBeliefDistillation(Distillation):
             "base_lin_vel": 0,
             "friction": 0,
             "alpha_nominal": 0,
+            "alpha_offset": 0,
+            "alpha_noisy": 0,
             "alpha_blackout": 0,
         }
 
         proprio_all = storage.observations["proprioception"][: storage.step].clone()
+        teacher_proprio_all = storage.observations.get("teacher_proprioception")
+        if teacher_proprio_all is None:
+            teacher_proprio_all = proprio_all
+        else:
+            teacher_proprio_all = teacher_proprio_all[: storage.step].clone()
         extero_all = storage.observations["exteroception"][: storage.step].clone()
         validity_all = storage.observations.get("exteroception_validity")
         if validity_all is None:
@@ -200,7 +214,7 @@ class NativeBeliefDistillation(Distillation):
                 with torch.no_grad():
                     target_priv_normalized = self.teacher.priv_normalizer(target_priv_seq)
                     teacher_obs = {
-                        "proprioception": proprio_all[seq_start:seq_end],
+                        "proprioception": teacher_proprio_all[seq_start:seq_end],
                         "exteroception": target_seq,
                         "privileged": target_priv_seq,
                     }
@@ -246,11 +260,13 @@ class NativeBeliefDistillation(Distillation):
                     metric_counts["friction"] += friction_error.numel()
 
                     blackout_steps = ~validity_seq.any(dim=-1)
-                    nominal_steps = (noise_mode_all[seq_start:seq_end].squeeze(-1) == 0) & ~blackout_steps
+                    noise_modes = noise_mode_all[seq_start:seq_end].squeeze(-1)
                     alpha_per_step = alpha.mean(dim=-1)
-                    if nominal_steps.any():
-                        totals["alpha_nominal_sum"] += alpha_per_step[nominal_steps].sum().item()
-                        metric_counts["alpha_nominal"] += int(nominal_steps.sum().item())
+                    for mode, label in ((0, "nominal"), (1, "offset"), (2, "noisy")):
+                        mode_steps = (noise_modes == mode) & ~blackout_steps
+                        if mode_steps.any():
+                            totals[f"alpha_{label}_sum"] += alpha_per_step[mode_steps].sum().item()
+                            metric_counts[f"alpha_{label}"] += int(mode_steps.sum().item())
                     if blackout_steps.any():
                         totals["alpha_blackout_sum"] += alpha_per_step[blackout_steps].sum().item()
                         metric_counts["alpha_blackout"] += int(blackout_steps.sum().item())
@@ -281,6 +297,12 @@ class NativeBeliefDistillation(Distillation):
             ** 0.5,
             "encoder_gate_alpha_nominal": (
                 totals["alpha_nominal_sum"] / max(1, metric_counts["alpha_nominal"])
+            ),
+            "encoder_gate_alpha_offset": (
+                totals["alpha_offset_sum"] / max(1, metric_counts["alpha_offset"])
+            ),
+            "encoder_gate_alpha_noisy": (
+                totals["alpha_noisy_sum"] / max(1, metric_counts["alpha_noisy"])
             ),
             "encoder_gate_alpha_blackout": (
                 totals["alpha_blackout_sum"] / max(1, metric_counts["alpha_blackout"])

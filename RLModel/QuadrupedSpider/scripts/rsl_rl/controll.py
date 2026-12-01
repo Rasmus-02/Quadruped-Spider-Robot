@@ -338,9 +338,12 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
                 sample_positions = foot_height_sample_positions(env.unwrapped)[0].reshape(-1, 3)
 
                 if noisy_scan is not None and sample_positions is not None:
+                    if hasattr(obs, "keys") and "exteroception_validity" in obs:
+                        valid_raw_scan = obs["exteroception_validity"][0] > 0.5
+                    else:
+                        valid_raw_scan = torch.isfinite(noisy_scan) & (noisy_scan < 1.0)
                     valid_scan = (
-                        torch.isfinite(noisy_scan)
-                        & (noisy_scan < 1.0)
+                        valid_raw_scan
                         & torch.isfinite(sample_positions).all(dim=-1)
                     )
                     if valid_scan.any():
@@ -385,7 +388,6 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
                         target_z = sensor_pos_z - target_scan - scan_offset
                         predicted_z = sensor_pos_z - pred_scan - scan_offset
                         target_known = torch.isfinite(target_scan) & (target_scan < 1.0)
-                        valid_raw_scan = torch.isfinite(noisy_scan) & (noisy_scan < 1.0)
                         comparison_mask = valid_raw_scan & target_known
                         missing_raw_scan = ~valid_raw_scan & target_known
                         prediction_rmse = (

@@ -117,7 +117,7 @@ torch.backends.cudnn.deterministic = False
 torch.backends.cudnn.benchmark = False
 
 
-def get_latest_teacher_checkpoint(expected_extero_dim: int) -> str:
+def get_latest_teacher_checkpoint(expected_extero_dim: int, expected_priv_dim: int) -> str:
     teacher_dir = os.path.abspath(os.path.join("logs", "rsl_rl", "Teacher"))
     if not os.path.exists(teacher_dir):
         raise FileNotFoundError(
@@ -146,11 +146,18 @@ def get_latest_teacher_checkpoint(expected_extero_dim: int) -> str:
             checkpoint = torch.load(checkpoint_path, map_location="cpu")
             state_dict = checkpoint.get("model_state_dict", checkpoint)
             extero_w = state_dict.get("extero_encoder.net.0.weight")
-            if extero_w is not None and extero_w.shape[1] * 4 == expected_extero_dim:
+            priv_w = state_dict.get("priv_encoder.0.weight")
+            if (
+                extero_w is not None
+                and extero_w.shape[1] * 4 == expected_extero_dim
+                and priv_w is not None
+                and priv_w.shape[1] == expected_priv_dim
+            ):
                 return checkpoint_path
 
     raise FileNotFoundError(
-        f"No TeacherActorCritic checkpoint with extero_dim={expected_extero_dim} found under "
+        f"No TeacherActorCritic checkpoint with extero_dim={expected_extero_dim} and "
+        f"priv_dim={expected_priv_dim} found under "
         f"{teacher_dir}. Train the teacher task with the current observation config."
     )
 
@@ -278,8 +285,9 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
         teacher_checkpoint_path = getattr(agent_cfg, "teacher_checkpoint", None)
         obs = env.get_observations()
         expected_extero_dim = int(obs["exteroception"].shape[-1])
+        expected_priv_dim = int(obs["privileged"].shape[-1])
         if not teacher_checkpoint_path:
-            teacher_checkpoint_path = get_latest_teacher_checkpoint(expected_extero_dim)
+            teacher_checkpoint_path = get_latest_teacher_checkpoint(expected_extero_dim, expected_priv_dim)
 
         print(f"[INFO]: Dynamically loading frozen teacher checkpoint from: {teacher_checkpoint_path}")
 

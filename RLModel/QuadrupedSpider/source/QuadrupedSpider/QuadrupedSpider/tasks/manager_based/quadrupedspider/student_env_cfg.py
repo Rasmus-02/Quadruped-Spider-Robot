@@ -38,6 +38,22 @@ class StudentObservationsCfg:
             self.history_length = 0
 
     @configclass
+    class TeacherProprioceptionCfg(ObsGroup):
+        """Noise-free proprioception matching the Teacher's training inputs."""
+        base_ang_vel = ObsTerm(func=mdp.base_ang_vel, scale=0.25, clip=(-100.0, 100.0))
+        projected_gravity = ObsTerm(func=mdp.projected_gravity, clip=(-100.0, 100.0))
+        velocity_commands = ObsTerm(func=mdp.generated_commands, params={"command_name": "base_velocity"})
+        joint_pos = ObsTerm(func=mdp.joint_pos_rel, clip=(-100.0, 100.0))
+        joint_vel = ObsTerm(func=mdp.joint_vel_rel, scale=0.05, clip=(-100.0, 100.0))
+        joint_effort = ObsTerm(func=mdp.joint_effort, scale=0.05, clip=(-100.0, 100.0))
+        actions = ObsTerm(func=mdp.last_action, clip=(-100.0, 100.0))
+
+        def __post_init__(self) -> None:
+            self.enable_corruption = False
+            self.concatenate_terms = True
+            self.history_length = 0
+
+    @configclass
     class ExteroceptionCfg(ObsGroup):
         """corrupted 4x52 foot-centered height scan (208 dims)."""
         noisy_height_grid = ObsTerm(
@@ -47,7 +63,8 @@ class StudentObservationsCfg:
                 "robot_cfg": SceneEntityCfg("robot"),
                 "noise_std": 0.005,
                 "dropout_prob": 0.03,
-                "blackout_prob": 0.02,
+                "blackout_prob": 0.005,
+                "blackout_duration_steps": (25, 100),
                 "outlier_prob": 0.03,
             },
             clip=(-1.0, 1.0),
@@ -127,6 +144,7 @@ class StudentObservationsCfg:
             self.history_length = 0
 
     proprioception: ProprioceptionCfg = ProprioceptionCfg()
+    teacher_proprioception: TeacherProprioceptionCfg = TeacherProprioceptionCfg()
     exteroception: ExteroceptionCfg = ExteroceptionCfg()
     exteroception_validity: ExteroceptionValidityCfg = ExteroceptionValidityCfg()
     scan_noise_mode: ScanNoiseModeCfg = ScanNoiseModeCfg()

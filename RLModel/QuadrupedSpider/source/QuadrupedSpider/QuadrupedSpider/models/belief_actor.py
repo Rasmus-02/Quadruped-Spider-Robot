@@ -374,9 +374,7 @@ class StudentActorCritic(nn.Module):
         b_prime: torch.Tensor,
     ):
         # alpha = sigmoid(g_a(b'_t)), b_t = g_b(b'_t) + pad_24(l_t^e * alpha)
-        valid_per_foot = validity.reshape(*validity.shape[:-1], self.num_feet, self.points_per_foot).any(dim=-1)
-        valid_latent = valid_per_foot.repeat_interleave(self.foot_latent_dim, dim=-1).to(extero.dtype)
-        alpha = self.encoder_gate(b_prime) * valid_latent
+        alpha = self.encoder_gate(b_prime)
         gated_extero = l_e * alpha
         zero_pad = torch.zeros(
             (*gated_extero.shape[:-1], self.priv_latent_dim),
@@ -398,8 +396,7 @@ class StudentActorCritic(nn.Module):
     def _forward(self, obs):
         proprio, extero, validity = self._extract_inputs(obs)
         prop_norm = self.prop_normalizer(proprio)
-        safe_extero = torch.where(validity.bool(), extero, torch.zeros_like(extero))
-        l_e = self.extero_encoder(safe_extero)
+        l_e = self.extero_encoder(extero)
         rnn_in = torch.cat((prop_norm, l_e), dim=-1).unsqueeze(0)
         b_prime, self.hidden = self.rnn(rnn_in, self.hidden)
         b_prime = b_prime.squeeze(0)
@@ -421,8 +418,7 @@ class StudentActorCritic(nn.Module):
         validity = torch.ones_like(extero_seq) if validity_seq is None else validity_seq
         seq_len = proprio_seq.shape[0]
         prop_norm = self.prop_normalizer(proprio_seq)
-        safe_extero = torch.where(validity.bool(), extero_seq, torch.zeros_like(extero_seq))
-        l_e = self.extero_encoder(safe_extero)
+        l_e = self.extero_encoder(extero_seq)
         rnn_in = torch.cat((prop_norm, l_e), dim=-1)
 
         if not dones_seq.any():
