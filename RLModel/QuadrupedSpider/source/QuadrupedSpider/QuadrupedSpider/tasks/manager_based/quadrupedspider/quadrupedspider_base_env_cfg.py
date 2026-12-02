@@ -31,7 +31,7 @@ from . import mdp as custom_mdp
 
 QUADRUPED_SPIDER_BASE_CFG = ArticulationCfg(
     spawn=sim_utils.UsdFileCfg(
-        usd_path="/home/rasmus/Robotics/MastersThesis/RLModel/QuadrupedSpiderV2-15-22.5.usd",
+        usd_path="/home/rasmus/Robotics/MastersThesis/RLModel/QuadrupedSpiderV2-18-22.5.usd",
         rigid_props=sim_utils.RigidBodyPropertiesCfg(
             rigid_body_enabled=True,
             max_linear_velocity=1000.0,
@@ -47,7 +47,7 @@ QUADRUPED_SPIDER_BASE_CFG = ArticulationCfg(
         ),
     ),
     init_state=ArticulationCfg.InitialStateCfg(
-        pos=(0.0, 0.0, 0.3376),
+        pos=(0.0, 0.0, 0.35),
         rot=(1.0, 0.0, 0.0, 0.0),
         joint_pos={
             # Diagonal yaw setup (+-45 degrees)
@@ -293,7 +293,7 @@ class RewardsCfg:
         func=custom_mdp.belly_clearance_band,
         weight=-1.5,
         params={
-            "min_clearance": 0.24,
+            "min_clearance": 0.25,
             "max_clearance": 0.45,
             "chassis_radius": 0.25,
             "asset_cfg": SceneEntityCfg("robot"),
@@ -399,7 +399,7 @@ class TerminationsCfg:
     # Drop termination
     base_height = DoneTerm(
         func=custom_mdp.tof_distance_below_minimum,
-        params={"minimum_distance": 0.11, "sensor_cfg": SceneEntityCfg("tof_sensor")},
+        params={"minimum_distance": 0.14, "sensor_cfg": SceneEntityCfg("tof_sensor")},
     )
 
     # Roll/pitch threshold termination
