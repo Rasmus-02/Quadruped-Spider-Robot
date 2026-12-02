@@ -31,7 +31,7 @@ from . import mdp as custom_mdp
 
 QUADRUPED_SPIDER_BASE_CFG = ArticulationCfg(
     spawn=sim_utils.UsdFileCfg(
-        usd_path="/home/rasmus/Robotics/MastersThesis/RLModel/QuadrupedSpiderV2-18-22.5.usd",
+        usd_path="/home/rasmus/Robotics/MastersThesis/RLModel/QuadrupedSpiderV2-18-27.usd",
         rigid_props=sim_utils.RigidBodyPropertiesCfg(
             rigid_body_enabled=True,
             max_linear_velocity=1000.0,
@@ -47,7 +47,7 @@ QUADRUPED_SPIDER_BASE_CFG = ArticulationCfg(
         ),
     ),
     init_state=ArticulationCfg.InitialStateCfg(
-        pos=(0.0, 0.0, 0.35),
+        pos=(0.0, 0.0, 0.45),
         rot=(1.0, 0.0, 0.0, 0.0),
         joint_pos={
             # Diagonal yaw setup (+-45 degrees)
@@ -294,7 +294,7 @@ class RewardsCfg:
         weight=-1.5,
         params={
             "min_clearance": 0.25,
-            "max_clearance": 0.45,
+            "max_clearance": 0.6,
             "chassis_radius": 0.25,
             "asset_cfg": SceneEntityCfg("robot"),
             "sensor_cfg": SceneEntityCfg("height_scanner"),
