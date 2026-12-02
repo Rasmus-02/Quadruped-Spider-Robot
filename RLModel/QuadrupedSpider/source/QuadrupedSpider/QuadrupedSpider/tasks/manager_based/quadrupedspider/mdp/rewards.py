@@ -50,24 +50,30 @@ def joint_rms_effort_above_continuous_limit(
     return torch.sum(excess_sq, dim=-1)
 
 
-def base_height_l2(
+def belly_clearance_band(
     env: ManagerBasedRLEnv,
-    target_height: float,
+    min_clearance: float,
+    max_clearance: float,
+    chassis_radius: float = 0.25,
     asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
     sensor_cfg: SceneEntityCfg = SceneEntityCfg("height_scanner"),
-    local_radius: float = 0.5,
 ) -> torch.Tensor:
-    """Penalize base height relative to finite terrain hits near the scanner."""
+    """Penalize belly/LiDAR proximity to terrain while allowing upward lift."""
     asset: Articulation = env.scene[asset_cfg.name]
     sensor: RayCaster = env.scene.sensors[sensor_cfg.name]
     hits_w = sensor.data.ray_hits_w
     scanner_xy = sensor.data.pos_w[:, None, :2]
-    within_radius = torch.sum(torch.square(hits_w[..., :2] - scanner_xy), dim=-1) <= local_radius**2
-    valid_hits = torch.isfinite(hits_w).all(dim=-1) & within_radius
-    hit_count = valid_hits.sum(dim=-1)
-    local_ground_z = torch.where(valid_hits, hits_w[..., 2], 0.0).sum(dim=-1) / hit_count.clamp_min(1)
-    height_error = asset.data.root_pos_w[:, 2] - (target_height + local_ground_z)
-    return torch.where(hit_count > 0, torch.square(height_error), torch.zeros_like(height_error))
+    within_chassis = torch.sum(torch.square(hits_w[..., :2] - scanner_xy), dim=-1) <= chassis_radius**2
+    valid_hits = torch.isfinite(hits_w).all(dim=-1) & within_chassis
+    has_hit = valid_hits.any(dim=-1)
+
+    max_ground_z = torch.where(valid_hits, hits_w[..., 2], -1e6).max(dim=-1).values
+    clearance = asset.data.root_pos_w[:, 2] - max_ground_z
+
+    too_low = torch.clamp(min_clearance - clearance, min=0.0)
+    too_high = torch.clamp(clearance - max_clearance, min=0.0)
+    penalty = too_low + 4.0 * torch.square(too_low) + 0.25 * torch.square(too_high)
+    return torch.where(has_hit, penalty, torch.zeros_like(penalty))
 
 
 def feet_slide(

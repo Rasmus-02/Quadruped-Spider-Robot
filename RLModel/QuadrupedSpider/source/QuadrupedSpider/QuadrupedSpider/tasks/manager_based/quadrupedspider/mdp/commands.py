@@ -23,6 +23,12 @@ class OmniVelocityCommand(UniformVelocityCommand):
         self.vel_command_b[env_ids, 2] = torch.where(turn_mask, turn_ang_vel, self.vel_command_b[env_ids, 2])
         self.is_heading_env[env_ids] = torch.where(turn_mask, False, self.is_heading_env[env_ids])
 
+        lin_vel = self.vel_command_b[env_ids, :2]
+        speed = torch.linalg.vector_norm(lin_vel, dim=-1, keepdim=True)
+        max_speed = max(abs(self.cfg.ranges.lin_vel_x[0]), abs(self.cfg.ranges.lin_vel_x[1]))
+        scale = torch.clamp(max_speed / speed.clamp_min(1e-6), max=1.0)
+        self.vel_command_b[env_ids, :2] = lin_vel * scale
+
 
 @configclass
 class OmniVelocityCommandCfg(UniformVelocityCommandCfg):

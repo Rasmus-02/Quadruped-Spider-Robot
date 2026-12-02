@@ -31,7 +31,7 @@ from . import mdp as custom_mdp
 
 QUADRUPED_SPIDER_BASE_CFG = ArticulationCfg(
     spawn=sim_utils.UsdFileCfg(
-        usd_path="/home/rasmus/Robotics/MastersThesis/RLModel/QuadrupedSpiderV2.5.usd",
+        usd_path="/home/rasmus/Robotics/MastersThesis/RLModel/QuadrupedSpiderV2-22.5-28.usd",
         rigid_props=sim_utils.RigidBodyPropertiesCfg(
             rigid_body_enabled=True,
             max_linear_velocity=1000.0,
@@ -56,8 +56,8 @@ QUADRUPED_SPIDER_BASE_CFG = ArticulationCfg(
             "Chassis_Hip2": 0.7854,
             "Chassis_Hip3": 0.7854,
             # Femur +30 deg, Tibia -30 deg
-            #".*_Femur[1-4]$": 0.5236,
-            #".*_Tibia[1-4]$": -0.5236,
+            ".*_Femur[1-4]$": 0.5236,
+            ".*_Tibia[1-4]$": -0.5236,
         },
     ),
     actuators={
@@ -136,7 +136,7 @@ class ActionsCfg:
     joint_pos = mdp.JointPositionActionCfg(
       asset_name="robot",
       joint_names=[".*"],
-      scale=0.25,
+      scale=0.45,
       use_default_offset=True,
     )
 
@@ -227,10 +227,10 @@ class EventCfg:
     randomize_external_wrench = EventTerm(
         func=custom_mdp.toggle_base_external_wrench,
         mode="interval",
-        interval_range_s=(0.6, 1.0),
+        interval_range_s=(1.5, 3.0),
         params={
             "asset_cfg": SceneEntityCfg("robot", body_names="base_link"),
-            "force_range": (-10, 10),
+            "force_range": (-8, 8),
             "torque_range": (-1.5, 1.5),
         },
     )
@@ -274,28 +274,37 @@ class RewardsCfg:
     # Velocity tracking
     target_lin_vel_xy = RewTerm(
         func=mdp.track_lin_vel_xy_exp,
-        weight=3.2,
+        weight=3.5,
         params={"command_name": "base_velocity", "std": 0.4, "asset_cfg": SceneEntityCfg("robot")},
     )
     target_ang_vel_z = RewTerm(
         func=mdp.track_ang_vel_z_exp,
-        weight=1.6,
+        weight=1.5,
         params={"command_name": "base_velocity", "std": 0.35, "asset_cfg": SceneEntityCfg("robot")},
     )
 
     ## Posture and stability
     # ========================================================
+
     # Suppress vertical launching and bouncing (When "running" it otherwise just jumps forward).
-    lin_vel_z_l2 = RewTerm(func=mdp.lin_vel_z_l2, weight=-2.0)
-    # Keep the base near its nominal height above local terrain.
-    base_height_l2 = RewTerm(
-        func=custom_mdp.base_height_l2,
-        weight=-0.5,
+    lin_vel_z_l2 = RewTerm(func=mdp.lin_vel_z_l2, weight=-0.75)
+
+    # Maintain safe chassis clearance without penalizing lifting over obstacles.
+    belly_clearance_band = RewTerm(
+        func=custom_mdp.belly_clearance_band,
+        weight=-4.0,
         params={
-            "target_height": 0.28,
+            "min_clearance": 0.20,
+            "max_clearance": 0.35,
+            "chassis_radius": 0.25,
             "asset_cfg": SceneEntityCfg("robot"),
             "sensor_cfg": SceneEntityCfg("height_scanner"),
         },
+    )
+    hip_yaw_deviation = RewTerm(
+        func=mdp.joint_deviation_l1,
+        weight=-0.2,
+        params={"asset_cfg": SceneEntityCfg("robot", joint_names="Chassis_Hip[1-4]")},
     )
     # Penalize feet slipping.
     feet_slide = RewTerm(
@@ -309,7 +318,7 @@ class RewardsCfg:
     # Discourage chassis or femur collisions with the terrain.
     undesired_contacts = RewTerm(
         func=mdp.undesired_contacts,
-        weight=-1.5,
+        weight=-3.0,
         params={
             "sensor_cfg": SceneEntityCfg(
                 "contact_forces",
@@ -335,13 +344,13 @@ class RewardsCfg:
         weight=-2.5e-7,
         params={"asset_cfg": SceneEntityCfg("robot")},
     )
-    # Penalize joints exceeding the 5 Nm continuous rating
+    # Penalize sustained torque above a safety-buffered continuous rating.
     continuous_torque_limit = RewTerm(
         func=custom_mdp.joint_rms_effort_above_continuous_limit,
-        weight=-0.005,
+        weight=-0.05,
         params={
-            "limit": 5.0,
-            "tau_window_s": 1.5,
+            "limit": 4.8,
+            "tau_window_s": 2.0,
             "asset_cfg": SceneEntityCfg("robot"),
         },
     )
