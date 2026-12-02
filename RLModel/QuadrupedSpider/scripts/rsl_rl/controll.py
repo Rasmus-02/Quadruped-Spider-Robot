@@ -294,7 +294,7 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
     dt = env.unwrapped.step_dt
     obs = env.get_observations()
     loop_step = 0
-    scan_offset = 0.35
+    scan_offset = 0.225
 
     while simulation_app.is_running():
         start_time = time.time()

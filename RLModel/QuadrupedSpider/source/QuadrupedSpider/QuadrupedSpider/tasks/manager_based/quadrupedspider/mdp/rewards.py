@@ -112,7 +112,7 @@ def feet_slide(
     body_quat_w = asset.data.body_link_quat_w[:, asset_body_ids, :]
     if not hasattr(env, "_feet_slide_tip_offset"):
         env._feet_slide_tip_offset = torch.tensor(
-            [0.0, 0.0, -0.20], device=body_lin_vel_w.device, dtype=body_lin_vel_w.dtype
+            [0.0, 0.0, -0.225], device=body_lin_vel_w.device, dtype=body_lin_vel_w.dtype
         ).view(1, 1, 3)
     tip_offset_local = env._feet_slide_tip_offset.expand_as(body_lin_vel_w)
     tip_offset_w = quat_apply(body_quat_w.reshape(-1, 4), tip_offset_local.reshape(-1, 3)).view_as(body_lin_vel_w)

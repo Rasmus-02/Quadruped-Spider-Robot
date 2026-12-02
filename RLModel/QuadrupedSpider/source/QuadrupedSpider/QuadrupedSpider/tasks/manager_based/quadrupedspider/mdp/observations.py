@@ -151,7 +151,7 @@ def _get_foot_tip_positions_w(env: ManagerBasedRLEnv, robot_cfg: SceneEntityCfg 
     # Project from the knee/tibia origin down to the spherical foot tip
     if not hasattr(env, "_foot_tip_offset_local"):
         env._foot_tip_offset_local = torch.tensor(
-            [0.0, 0.0, -0.20], device=tibia_pos_w.device, dtype=tibia_pos_w.dtype
+            [0.0, 0.0, -0.225], device=tibia_pos_w.device, dtype=tibia_pos_w.dtype
         ).view(1, 1, 3)
     tip_offset_local = env._foot_tip_offset_local.expand(num_envs, num_feet, 3)
     tip_offset_w = quat_apply(tibia_quat_w.reshape(-1, 4), tip_offset_local.reshape(-1, 3)).view(num_envs, num_feet, 3)
@@ -238,7 +238,7 @@ def foot_height_scan(
     env: ManagerBasedRLEnv,
     sensor_cfg: SceneEntityCfg = SceneEntityCfg("height_scanner"),
     robot_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
-    offset: float = 0.35,
+    offset: float = 0.225,
 ) -> torch.Tensor:
     """Noiseless 208-D (4x52) foot-centered height scan."""
     sensor: RayCaster = env.scene.sensors[sensor_cfg.name]
@@ -326,7 +326,7 @@ def corrupted_height_scan(
     env: ManagerBasedRLEnv,
     sensor_cfg: SceneEntityCfg = SceneEntityCfg("height_scanner"),
     robot_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
-    offset: float = 0.35,
+    offset: float = 0.225,
     noise_std: float = 0.005,
     dropout_prob: float = 0.03,
     blackout_prob: float = 0.005,

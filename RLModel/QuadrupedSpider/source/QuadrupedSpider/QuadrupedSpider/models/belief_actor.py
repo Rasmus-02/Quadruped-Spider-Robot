@@ -159,7 +159,7 @@ class TeacherActorCritic(nn.Module):
 
     def act(self, obs, **kwargs):
         mean = self.act_inference(obs)
-        std = self.std.clamp(min=1e-3, max=2.0).expand_as(mean)
+        std = self.std.clamp(min=0.05, max=1.0).expand_as(mean)
         self.distribution = torch.distributions.Normal(mean, std)
         return self.distribution.sample()
 

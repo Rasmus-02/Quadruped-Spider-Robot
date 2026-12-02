@@ -31,7 +31,7 @@ from . import mdp as custom_mdp
 
 QUADRUPED_SPIDER_BASE_CFG = ArticulationCfg(
     spawn=sim_utils.UsdFileCfg(
-        usd_path="/home/rasmus/Robotics/MastersThesis/RLModel/QuadrupedSpiderV2-22.5-28.usd",
+        usd_path="/home/rasmus/Robotics/MastersThesis/RLModel/QuadrupedSpiderV2-15-22.5.usd",
         rigid_props=sim_utils.RigidBodyPropertiesCfg(
             rigid_body_enabled=True,
             max_linear_velocity=1000.0,
@@ -47,7 +47,7 @@ QUADRUPED_SPIDER_BASE_CFG = ArticulationCfg(
         ),
     ),
     init_state=ArticulationCfg.InitialStateCfg(
-        pos=(0.0, 0.0, 0.35),
+        pos=(0.0, 0.0, 0.3376),
         rot=(1.0, 0.0, 0.0, 0.0),
         joint_pos={
             # Diagonal yaw setup (+-45 degrees)
@@ -55,9 +55,9 @@ QUADRUPED_SPIDER_BASE_CFG = ArticulationCfg(
             "Chassis_Hip4": -0.7854,
             "Chassis_Hip2": 0.7854,
             "Chassis_Hip3": 0.7854,
-            # Femur +30 deg, Tibia -30 deg
-            ".*_Femur[1-4]$": 0.5236,
-            ".*_Tibia[1-4]$": -0.5236,
+            # Femur +15 deg, Tibia -15 deg
+            ".*_Femur[1-4]$": 0.2618,
+            ".*_Tibia[1-4]$": -0.2618,
         },
     ),
     actuators={
@@ -94,11 +94,11 @@ class QuadrupedspiderSceneCfg(InteractiveSceneCfg):
     # Robot articulation
     robot: ArticulationCfg = QUADRUPED_SPIDER_BASE_CFG.replace(prim_path="{ENV_REGEX_NS}/Robot")
 
-    # LiDAR RayCaster sensor to scan the ground (17x17 = 289 rays)
+    # LiDAR RayCaster sensor to scan the ground
     height_scanner = RayCasterCfg(
         prim_path="{ENV_REGEX_NS}/Robot/base_link",
         ray_alignment="yaw",
-        pattern_cfg=patterns.GridPatternCfg(size=(2.8, 2.8), resolution=0.10),
+        pattern_cfg=patterns.GridPatternCfg(size=(2.0, 2.0), resolution=0.08),
         debug_vis=False,
         mesh_prim_paths=["/World/ground"],
     )
@@ -136,7 +136,7 @@ class ActionsCfg:
     joint_pos = mdp.JointPositionActionCfg(
       asset_name="robot",
       joint_names=[".*"],
-      scale=0.45,
+      scale=0.25,
       use_default_offset=True,
     )
 
@@ -268,19 +268,18 @@ class RewardsCfg:
     """Reward terms for the MDP."""
 
     # Survival status
-    alive = RewTerm(func=mdp.is_alive, weight=0.2)
-    terminating = RewTerm(func=mdp.is_terminated, weight=-3.0)
+    terminating = RewTerm(func=mdp.is_terminated, weight=-10.0)
 
     # Velocity tracking
     target_lin_vel_xy = RewTerm(
         func=mdp.track_lin_vel_xy_exp,
         weight=3.5,
-        params={"command_name": "base_velocity", "std": 0.4, "asset_cfg": SceneEntityCfg("robot")},
+        params={"command_name": "base_velocity", "std": 0.65, "asset_cfg": SceneEntityCfg("robot")},
     )
     target_ang_vel_z = RewTerm(
         func=mdp.track_ang_vel_z_exp,
         weight=1.5,
-        params={"command_name": "base_velocity", "std": 0.35, "asset_cfg": SceneEntityCfg("robot")},
+        params={"command_name": "base_velocity", "std": 0.5, "asset_cfg": SceneEntityCfg("robot")},
     )
 
     ## Posture and stability
@@ -292,10 +291,10 @@ class RewardsCfg:
     # Maintain safe chassis clearance without penalizing lifting over obstacles.
     belly_clearance_band = RewTerm(
         func=custom_mdp.belly_clearance_band,
-        weight=-4.0,
+        weight=-1.5,
         params={
-            "min_clearance": 0.20,
-            "max_clearance": 0.35,
+            "min_clearance": 0.24,
+            "max_clearance": 0.45,
             "chassis_radius": 0.25,
             "asset_cfg": SceneEntityCfg("robot"),
             "sensor_cfg": SceneEntityCfg("height_scanner"),
@@ -318,7 +317,7 @@ class RewardsCfg:
     # Discourage chassis or femur collisions with the terrain.
     undesired_contacts = RewTerm(
         func=mdp.undesired_contacts,
-        weight=-3.0,
+        weight=-1.5,
         params={
             "sensor_cfg": SceneEntityCfg(
                 "contact_forces",
@@ -332,12 +331,6 @@ class RewardsCfg:
         func=mdp.action_l2,
         weight=-0.005,
     )
-    # Penalize instantaneous torque to discourage impulsive jumping actions.
-    dof_torques_l2 = RewTerm(
-        func=mdp.joint_torques_l2,
-        weight=-1.5e-4,
-        params={"asset_cfg": SceneEntityCfg("robot")},
-    )
     # Penalize rapid joint acceleration for smoother motion.
     dof_acc_l2 = RewTerm(
         func=mdp.joint_acc_l2,
@@ -347,7 +340,7 @@ class RewardsCfg:
     # Penalize sustained torque above a safety-buffered continuous rating.
     continuous_torque_limit = RewTerm(
         func=custom_mdp.joint_rms_effort_above_continuous_limit,
-        weight=-0.05,
+        weight=-0.005,
         params={
             "limit": 4.8,
             "tau_window_s": 2.0,
@@ -368,7 +361,7 @@ class RewardsCfg:
     # Smoothness regularization (Prevents jittery movement)
     action_rate = RewTerm(
         func=mdp.action_rate_l2,
-        weight=-0.012,
+        weight=-0.02,
     )
     # Keep all four feet planted while the velocity command is near zero.
     stand_still_contacts = RewTerm(
@@ -406,7 +399,7 @@ class TerminationsCfg:
     # Drop termination
     base_height = DoneTerm(
         func=custom_mdp.tof_distance_below_minimum,
-        params={"minimum_distance": 0.15, "sensor_cfg": SceneEntityCfg("tof_sensor")},
+        params={"minimum_distance": 0.11, "sensor_cfg": SceneEntityCfg("tof_sensor")},
     )
 
     # Roll/pitch threshold termination
