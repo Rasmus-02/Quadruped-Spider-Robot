@@ -238,7 +238,7 @@ def foot_height_scan(
     env: ManagerBasedRLEnv,
     sensor_cfg: SceneEntityCfg = SceneEntityCfg("height_scanner"),
     robot_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
-    offset: float = 0.225,
+    offset: float = 0.27,
 ) -> torch.Tensor:
     """Noiseless 208-D (4x52) foot-centered height scan."""
     sensor: RayCaster = env.scene.sensors[sensor_cfg.name]
@@ -326,7 +326,7 @@ def corrupted_height_scan(
     env: ManagerBasedRLEnv,
     sensor_cfg: SceneEntityCfg = SceneEntityCfg("height_scanner"),
     robot_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
-    offset: float = 0.225,
+    offset: float = 0.27,
     noise_std: float = 0.005,
     dropout_prob: float = 0.03,
     blackout_prob: float = 0.005,
