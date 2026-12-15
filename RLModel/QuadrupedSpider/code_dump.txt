@@ -1,224 +1,3 @@
-==> ./.vscode/tools/setup_vscode.py <==
-# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
-# All rights reserved.
-#
-# SPDX-License-Identifier: BSD-3-Clause
-
-"""This script sets up the vs-code settings for the Isaac Lab project.
-
-This script merges the python.analysis.extraPaths from the "{ISAACSIM_DIR}/.vscode/settings.json" file into
-the ".vscode/settings.json" file.
-
-This is necessary because Isaac Sim 2022.2.1 onwards does not add the necessary python packages to the python path
-when the "setup_python_env.sh" is run as part of the vs-code launch configuration.
-"""
-
-import argparse
-import os
-import pathlib
-import platform
-import re
-import sys
-
-PROJECT_DIR = pathlib.Path(__file__).parents[2]
-"""Path to the the project directory."""
-
-try:
-    import isaacsim  # noqa: F401
-
-    isaacsim_dir = os.environ.get("ISAAC_PATH", "")
-except ModuleNotFoundError or ImportError:
-    # Create a parser to get the isaac-sim path
-    parser = argparse.ArgumentParser(description="Setup the VSCode settings for the project.")
-    parser.add_argument("--isaac_path", type=str, help="The absolute path to the Isaac Sim installation.")
-    args = parser.parse_args()
-
-    # parse the isaac-sim directory
-    isaacsim_dir = args.isaac_path
-    # check if the isaac-sim directory is provided
-    if not os.path.exists(isaacsim_dir):
-        raise FileNotFoundError(
-            f"Could not find the isaac-sim directory: {isaacsim_dir}. Please provide the correct path to the Isaac Sim"
-            " installation."
-        )
-except EOFError:
-    print("Unable to trigger EULA acceptance. This is likely due to the script being run in a non-interactive shell.")
-    print("Please run the script in an interactive shell to accept the EULA.")
-    print("Skipping the setup of the VSCode settings...")
-    sys.exit(0)
-
-# check if the isaac-sim directory exists
-if not os.path.exists(isaacsim_dir):
-    raise FileNotFoundError(
-        f"Could not find the isaac-sim directory: {isaacsim_dir}. There are two possible reasons for this:\n\t1. The"
-        " Isaac Sim directory does not exist as provided CLI path.\n\t2. The script couldn't import the 'isaacsim'"
-        " package. This could be due to the 'isaacsim' package not being installed in the Python"
-        " environment.\n\nPlease make sure that the Isaac Sim directory exists or that the 'isaacsim' package is"
-        " installed."
-    )
-
-ISAACSIM_DIR = isaacsim_dir
-"""Path to the isaac-sim directory."""
-
-
-def overwrite_python_analysis_extra_paths(isaaclab_settings: str) -> str:
-    """Overwrite the python.analysis.extraPaths in the Isaac Lab settings file.
-
-    The extraPaths are replaced with the path names from the isaac-sim settings file that exists in the
-    "{ISAACSIM_DIR}/.vscode/settings.json" file.
-
-    If the isaac-sim settings file does not exist, the extraPaths are not overwritten.
-
-    Args:
-        isaaclab_settings: The settings string to use as template.
-
-    Returns:
-        The settings string with overwritten python analysis extra paths.
-    """
-    # isaac-sim settings
-    isaacsim_vscode_filename = os.path.join(ISAACSIM_DIR, ".vscode", "settings.json")
-
-    # we use the isaac-sim settings file to get the python.analysis.extraPaths for kit extensions
-    # if this file does not exist, we will not add any extra paths
-    if os.path.exists(isaacsim_vscode_filename):
-        # read the path names from the isaac-sim settings file
-        with open(isaacsim_vscode_filename) as f:
-            vscode_settings = f.read()
-        # extract the path names
-        # search for the python.analysis.extraPaths section and extract the contents
-        settings = re.search(
-            r"\"python.analysis.extraPaths\": \[.*?\]", vscode_settings, flags=re.MULTILINE | re.DOTALL
-        )
-        settings = settings.group(0)
-        settings = settings.split('"python.analysis.extraPaths": [')[-1]
-        settings = settings.split("]")[0]
-
-        # read the path names from the isaac-sim settings file
-        path_names = settings.split(",")
-        path_names = [path_name.strip().strip('"') for path_name in path_names]
-        path_names = [path_name for path_name in path_names if len(path_name) > 0]
-
-        rel_path = os.path.relpath(ISAACSIM_DIR, PROJECT_DIR)
-        path_names = ['"${workspaceFolder}/' + rel_path + "/" + path_name + '"' for path_name in path_names]
-    else:
-        path_names = []
-        print(
-            f"[WARN] Could not find Isaac Sim VSCode settings: {isaacsim_vscode_filename}."
-            "\n\tThis will result in missing 'python.analysis.extraPaths' in the VSCode"
-            "\n\tsettings, which limits the functionality of the Python language server."
-            "\n\tHowever, it does not affect the functionality of the Isaac Lab project."
-            "\n\tWe are working on a fix for this issue with the Isaac Sim team."
-        )
-
-    # add the path names that are in the Isaac Lab extensions directory
-    isaaclab_extensions = os.listdir(os.path.join(PROJECT_DIR, "source"))
-    path_names.extend(['"${workspaceFolder}/source/' + ext + '"' for ext in isaaclab_extensions])
-
-    # combine them into a single string
-    path_names = ",\n\t\t".expandtabs(4).join(path_names)
-    # deal with the path separator being different on Windows and Unix
-    path_names = path_names.replace("\\", "/")
-
-    # replace the path names in the Isaac Lab settings file with the path names parsed
-    isaaclab_settings = re.sub(
-        r"\"python.analysis.extraPaths\": \[.*?\]",
-        '"python.analysis.extraPaths": [\n\t\t'.expandtabs(4) + path_names + "\n\t]".expandtabs(4),
-        isaaclab_settings,
-        flags=re.DOTALL,
-    )
-    # return the Isaac Lab settings string
-    return isaaclab_settings
-
-
-def overwrite_default_python_interpreter(isaaclab_settings: str) -> str:
-    """Overwrite the default python interpreter in the Isaac Lab settings file.
-
-    The default python interpreter is replaced with the path to the python interpreter used by the
-    isaac-sim project. This is necessary because the default python interpreter is the one shipped with
-    isaac-sim.
-
-    Args:
-        isaaclab_settings: The settings string to use as template.
-
-    Returns:
-        The settings string with overwritten default python interpreter.
-    """
-    # read executable name
-    python_exe = os.path.normpath(sys.executable)
-
-    # replace with Isaac Sim's python.sh or python.bat scripts to make sure python with correct
-    # source paths is set as default
-    if f"kit{os.sep}python{os.sep}bin{os.sep}python" in python_exe:
-        # Check if the OS is Windows or Linux to use appropriate shell file
-        if platform.system() == "Windows":
-            python_exe = python_exe.replace(f"kit{os.sep}python{os.sep}bin{os.sep}python3", "python.bat")
-        else:
-            python_exe = python_exe.replace(f"kit{os.sep}python{os.sep}bin{os.sep}python3", "python.sh")
-
-    # replace the default python interpreter in the Isaac Lab settings file with the path to the
-    # python interpreter in the Isaac Lab directory
-    isaaclab_settings = re.sub(
-        r"\"python.defaultInterpreterPath\": \".*?\"",
-        f'"python.defaultInterpreterPath": "{python_exe}"',
-        isaaclab_settings,
-        flags=re.DOTALL,
-    )
-    # return the Isaac Lab settings file
-    return isaaclab_settings
-
-
-def main():
-    # Isaac Lab template settings
-    isaaclab_vscode_template_filename = os.path.join(PROJECT_DIR, ".vscode", "tools", "settings.template.json")
-    # make sure the Isaac Lab template settings file exists
-    if not os.path.exists(isaaclab_vscode_template_filename):
-        raise FileNotFoundError(
-            f"Could not find the Isaac Lab template settings file: {isaaclab_vscode_template_filename}"
-        )
-    # read the Isaac Lab template settings file
-    with open(isaaclab_vscode_template_filename) as f:
-        isaaclab_template_settings = f.read()
-
-    # overwrite the python.analysis.extraPaths in the Isaac Lab settings file with the path names
-    isaaclab_settings = overwrite_python_analysis_extra_paths(isaaclab_template_settings)
-    # overwrite the default python interpreter in the Isaac Lab settings file with the path to the
-    # python interpreter used to call this script
-    isaaclab_settings = overwrite_default_python_interpreter(isaaclab_settings)
-
-    # add template notice to the top of the file
-    header_message = (
-        "// This file is a template and is automatically generated by the setup_vscode.py script.\n"
-        "// Do not edit this file directly.\n"
-        "// \n"
-        f"// Generated from: {isaaclab_vscode_template_filename}\n"
-    )
-    isaaclab_settings = header_message + isaaclab_settings
-
-    # write the Isaac Lab settings file
-    isaaclab_vscode_filename = os.path.join(PROJECT_DIR, ".vscode", "settings.json")
-    with open(isaaclab_vscode_filename, "w") as f:
-        f.write(isaaclab_settings)
-
-    # copy the launch.json file if it doesn't exist
-    isaaclab_vscode_launch_filename = os.path.join(PROJECT_DIR, ".vscode", "launch.json")
-    isaaclab_vscode_template_launch_filename = os.path.join(PROJECT_DIR, ".vscode", "tools", "launch.template.json")
-    if not os.path.exists(isaaclab_vscode_launch_filename):
-        # read template launch settings
-        with open(isaaclab_vscode_template_launch_filename) as f:
-            isaaclab_template_launch_settings = f.read()
-        # add header
-        header_message = header_message.replace(
-            isaaclab_vscode_template_filename, isaaclab_vscode_template_launch_filename
-        )
-        isaaclab_launch_settings = header_message + isaaclab_template_launch_settings
-        # write the Isaac Lab launch settings file
-        with open(isaaclab_vscode_launch_filename, "w") as f:
-            f.write(isaaclab_launch_settings)
-
-
-if __name__ == "__main__":
-    main()
-
 ==> ./scripts/zero_agent.py <==
 # Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
 # All rights reserved.
@@ -1227,7 +1006,7 @@ class RosTeleopNode(Node):
             lin_y = 0.0 if abs(lin_y) < deadzone else lin_y
             ang_z = 0.0 if abs(ang_z) < deadzone else ang_z
 
-            self.cmd_vel = [lin_x, lin_y, ang_z]
+            self.cmd_vel = [lin_x * 1.4, lin_y * 1.4, ang_z * 2.0]
 
 
 @hydra_task_config(args_cli.task, args_cli.agent)
@@ -1380,7 +1159,7 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
     dt = env.unwrapped.step_dt
     obs = env.get_observations()
     loop_step = 0
-    scan_offset = 0.35
+    scan_offset = 0.225
 
     while simulation_app.is_running():
         start_time = time.time()
@@ -1660,7 +1439,7 @@ from . import mdp as custom_mdp
 
 QUADRUPED_SPIDER_BASE_CFG = ArticulationCfg(
     spawn=sim_utils.UsdFileCfg(
-        usd_path="/home/rasmus/Robotics/MastersThesis/RLModel/QuadrupedSpiderV2.5.usd",
+        usd_path="/home/rasmus/Robotics/MastersThesis/RLModel/QuadrupedSpiderV2-18-22.5.usd",
         rigid_props=sim_utils.RigidBodyPropertiesCfg(
             rigid_body_enabled=True,
             max_linear_velocity=1000.0,
@@ -1684,9 +1463,9 @@ QUADRUPED_SPIDER_BASE_CFG = ArticulationCfg(
             "Chassis_Hip4": -0.7854,
             "Chassis_Hip2": 0.7854,
             "Chassis_Hip3": 0.7854,
-            # Femur +30 deg, Tibia -30 deg
-            #".*_Femur[1-4]$": 0.5236,
-            #".*_Tibia[1-4]$": -0.5236,
+            # Femur +15 deg, Tibia -15 deg
+            ".*_Femur[1-4]$": 0.2618,
+            ".*_Tibia[1-4]$": -0.2618,
         },
     ),
     actuators={
@@ -1723,11 +1502,11 @@ class QuadrupedspiderSceneCfg(InteractiveSceneCfg):
     # Robot articulation
     robot: ArticulationCfg = QUADRUPED_SPIDER_BASE_CFG.replace(prim_path="{ENV_REGEX_NS}/Robot")
 
-    # LiDAR RayCaster sensor to scan the ground (17x17 = 289 rays)
+    # LiDAR RayCaster sensor to scan the ground
     height_scanner = RayCasterCfg(
         prim_path="{ENV_REGEX_NS}/Robot/base_link",
         ray_alignment="yaw",
-        pattern_cfg=patterns.GridPatternCfg(size=(2.8, 2.8), resolution=0.10),
+        pattern_cfg=patterns.GridPatternCfg(size=(2.0, 2.0), resolution=0.08),
         debug_vis=False,
         mesh_prim_paths=["/World/ground"],
     )
@@ -1856,10 +1635,10 @@ class EventCfg:
     randomize_external_wrench = EventTerm(
         func=custom_mdp.toggle_base_external_wrench,
         mode="interval",
-        interval_range_s=(0.6, 1.0),
+        interval_range_s=(1.5, 3.0),
         params={
             "asset_cfg": SceneEntityCfg("robot", body_names="base_link"),
-            "force_range": (-10, 10),
+            "force_range": (-8, 8),
             "torque_range": (-1.5, 1.5),
         },
     )
@@ -1874,18 +1653,19 @@ class EventCfg:
 class CommandsCfg:
     """Command specifications for the MDP."""
 
-    base_velocity = UniformVelocityCommandCfg(
+    base_velocity = custom_mdp.OmniVelocityCommandCfg(
         asset_name="robot",
         resampling_time_range=(10.0, 10.0),
         rel_standing_envs=0.1,
-        rel_heading_envs=0.95,
+        rel_turn_in_place_envs=0.15,
+        rel_heading_envs=0.75,
         heading_command=True,
         heading_control_stiffness=1.0,
         debug_vis=True,
         ranges=UniformVelocityCommandCfg.Ranges(
-            lin_vel_x=(-1.0, 1.0),
-            lin_vel_y=(-1.0, 1.0),
-            ang_vel_z=(-1.5, 1.5),
+            lin_vel_x=(-1.4, 1.4),
+            lin_vel_y=(-1.4, 1.4),
+            ang_vel_z=(-2.0, 2.0),
             heading=(-math.pi, math.pi),
         ),
     )
@@ -1896,34 +1676,42 @@ class RewardsCfg:
     """Reward terms for the MDP."""
 
     # Survival status
-    alive = RewTerm(func=mdp.is_alive, weight=0.2)
-    terminating = RewTerm(func=mdp.is_terminated, weight=-3.0)
+    terminating = RewTerm(func=mdp.is_terminated, weight=-10.0)
 
     # Velocity tracking
     target_lin_vel_xy = RewTerm(
         func=mdp.track_lin_vel_xy_exp,
-        weight=2.5,
-        params={"command_name": "base_velocity", "std": 0.5, "asset_cfg": SceneEntityCfg("robot")},
+        weight=3.5,
+        params={"command_name": "base_velocity", "std": 0.65, "asset_cfg": SceneEntityCfg("robot")},
     )
     target_ang_vel_z = RewTerm(
         func=mdp.track_ang_vel_z_exp,
-        weight=1.25,
-        params={"command_name": "base_velocity", "std": 0.3, "asset_cfg": SceneEntityCfg("robot")},
+        weight=1.5,
+        params={"command_name": "base_velocity", "std": 0.5, "asset_cfg": SceneEntityCfg("robot")},
     )
 
     ## Posture and stability
     # ========================================================
+
     # Suppress vertical launching and bouncing (When "running" it otherwise just jumps forward).
-    lin_vel_z_l2 = RewTerm(func=mdp.lin_vel_z_l2, weight=-2.0)
-    # Keep the base near its nominal height above local terrain.
-    base_height_l2 = RewTerm(
-        func=custom_mdp.base_height_l2,
-        weight=-0.5,
+    lin_vel_z_l2 = RewTerm(func=mdp.lin_vel_z_l2, weight=-0.75)
+
+    # Maintain safe chassis clearance without penalizing lifting over obstacles.
+    belly_clearance_band = RewTerm(
+        func=custom_mdp.belly_clearance_band,
+        weight=-1.5,
         params={
-            "target_height": 0.28,
+            "min_clearance": 0.25,
+            "max_clearance": 0.45,
+            "chassis_radius": 0.25,
             "asset_cfg": SceneEntityCfg("robot"),
             "sensor_cfg": SceneEntityCfg("height_scanner"),
         },
+    )
+    hip_yaw_deviation = RewTerm(
+        func=mdp.joint_deviation_l1,
+        weight=-0.2,
+        params={"asset_cfg": SceneEntityCfg("robot", joint_names="Chassis_Hip[1-4]")},
     )
     # Penalize feet slipping.
     feet_slide = RewTerm(
@@ -1951,25 +1739,19 @@ class RewardsCfg:
         func=mdp.action_l2,
         weight=-0.005,
     )
-    # Penalize instantaneous torque to discourage impulsive jumping actions.
-    dof_torques_l2 = RewTerm(
-        func=mdp.joint_torques_l2,
-        weight=-1.5e-4,
-        params={"asset_cfg": SceneEntityCfg("robot")},
-    )
     # Penalize rapid joint acceleration for smoother motion.
     dof_acc_l2 = RewTerm(
         func=mdp.joint_acc_l2,
         weight=-2.5e-7,
         params={"asset_cfg": SceneEntityCfg("robot")},
     )
-    # Penalize joints exceeding the 5 Nm continuous rating
+    # Penalize sustained torque above a safety-buffered continuous rating.
     continuous_torque_limit = RewTerm(
         func=custom_mdp.joint_rms_effort_above_continuous_limit,
         weight=-0.005,
         params={
-            "limit": 5.0,
-            "tau_window_s": 1.5,
+            "limit": 4.8,
+            "tau_window_s": 2.0,
             "asset_cfg": SceneEntityCfg("robot"),
         },
     )
@@ -1987,7 +1769,31 @@ class RewardsCfg:
     # Smoothness regularization (Prevents jittery movement)
     action_rate = RewTerm(
         func=mdp.action_rate_l2,
-        weight=-0.04,
+        weight=-0.02,
+    )
+    # Keep all four feet planted while the velocity command is near zero.
+    stand_still_contacts = RewTerm(
+        func=custom_mdp.stand_still_missing_contacts,
+        weight=-0.8,
+        params={
+            "command_name": "base_velocity",
+            "sensor_cfg": SceneEntityCfg("contact_forces"),
+        },
+    )
+    # Suppress residual joint motion only when standing still.
+    stand_still_joint_vel = RewTerm(
+        func=custom_mdp.stand_still_joint_vel_l2,
+        weight=-0.05,
+        params={
+            "command_name": "base_velocity",
+            "asset_cfg": SceneEntityCfg("robot"),
+        },
+    )
+    # Penalize mechanical power without directly restricting swing speed.
+    joint_power = RewTerm(
+        func=custom_mdp.joint_power_l1,
+        weight=-3.0e-4,
+        params={"asset_cfg": SceneEntityCfg("robot")},
     )
 
 
@@ -2001,7 +1807,7 @@ class TerminationsCfg:
     # Drop termination
     base_height = DoneTerm(
         func=custom_mdp.tof_distance_below_minimum,
-        params={"minimum_distance": 0.15, "sensor_cfg": SceneEntityCfg("tof_sensor")},
+        params={"minimum_distance": 0.14, "sensor_cfg": SceneEntityCfg("tof_sensor")},
     )
 
     # Roll/pitch threshold termination
@@ -2144,7 +1950,7 @@ class PPORunnerCfg(RslRlOnPolicyRunnerCfg):
         value_loss_coef=1.0,
         use_clipped_value_loss=True,
         clip_param=0.2,
-        entropy_coef=0.005,
+        entropy_coef=0.001,
         num_learning_epochs=5,
         num_mini_batches=4,
         learning_rate=5.0e-4,
@@ -2271,10 +2077,19 @@ NUM_FOOT_SAMPLES = sum(FOOT_SCAN_COUNTS)  # 52 per foot, 208 total
 
 
 def _ordered_sensor_body_ids(sensor: ContactSensor, names: tuple[str, ...]) -> list[int]:
-    missing = [name for name in names if name not in sensor.body_names]
-    if missing:
-        raise ValueError(f"Missing contact sensor bodies {missing}. Available: {sensor.body_names}")
-    return [sensor.body_names.index(name) for name in names]
+    cache = getattr(sensor, "_ordered_body_ids_cache", None)
+    if cache is None:
+        cache = {}
+        sensor._ordered_body_ids_cache = cache
+
+    if names not in cache:
+        body_names = sensor.body_names
+        missing = [name for name in names if name not in body_names]
+        if missing:
+            raise ValueError(f"Missing contact sensor bodies {missing}. Available: {body_names}")
+        cache[names] = [body_names.index(name) for name in names]
+
+    return cache[names]
 
 
 def foot_contact_states(
@@ -2387,8 +2202,11 @@ def _get_foot_tip_positions_w(env: ManagerBasedRLEnv, robot_cfg: SceneEntityCfg 
     num_feet = len(FOOT_BODY_NAMES)
 
     # Project from the knee/tibia origin down to the spherical foot tip
-    tip_offset_local = torch.tensor([0.0, 0.0, -0.20], device=tibia_pos_w.device, dtype=tibia_pos_w.dtype)
-    tip_offset_local = tip_offset_local.view(1, 1, 3).expand(num_envs, num_feet, 3)
+    if not hasattr(env, "_foot_tip_offset_local"):
+        env._foot_tip_offset_local = torch.tensor(
+            [0.0, 0.0, -0.225], device=tibia_pos_w.device, dtype=tibia_pos_w.dtype
+        ).view(1, 1, 3)
+    tip_offset_local = env._foot_tip_offset_local.expand(num_envs, num_feet, 3)
     tip_offset_w = quat_apply(tibia_quat_w.reshape(-1, 4), tip_offset_local.reshape(-1, 3)).view(num_envs, num_feet, 3)
     return tibia_pos_w + tip_offset_w
 
@@ -2473,7 +2291,7 @@ def foot_height_scan(
     env: ManagerBasedRLEnv,
     sensor_cfg: SceneEntityCfg = SceneEntityCfg("height_scanner"),
     robot_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
-    offset: float = 0.35,
+    offset: float = 0.225,
 ) -> torch.Tensor:
     """Noiseless 208-D (4x52) foot-centered height scan."""
     sensor: RayCaster = env.scene.sensors[sensor_cfg.name]
@@ -2561,7 +2379,7 @@ def corrupted_height_scan(
     env: ManagerBasedRLEnv,
     sensor_cfg: SceneEntityCfg = SceneEntityCfg("height_scanner"),
     robot_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
-    offset: float = 0.35,
+    offset: float = 0.225,
     noise_std: float = 0.005,
     dropout_prob: float = 0.03,
     blackout_prob: float = 0.005,
@@ -2941,35 +2759,39 @@ def joint_rms_effort_above_continuous_limit(
     if not hasattr(env, "_torque_sq_ema") or env._torque_sq_ema.shape != effort_sq.shape:
         env._torque_sq_ema = effort_sq.clone()
     else:
-        reset_mask = env.episode_length_buf == 0
-        if torch.any(reset_mask):
-            env._torque_sq_ema[reset_mask] = effort_sq[reset_mask]
-
+        reset_mask = (env.episode_length_buf <= 1).unsqueeze(-1)
         alpha = env.step_dt / (tau_window_s + env.step_dt)
-        env._torque_sq_ema = (1.0 - alpha) * env._torque_sq_ema + alpha * effort_sq
+        ema = (1.0 - alpha) * env._torque_sq_ema + alpha * effort_sq
+        env._torque_sq_ema = torch.where(reset_mask, effort_sq, ema)
 
     excess_sq = torch.clamp(env._torque_sq_ema - (limit ** 2), min=0.0)
     return torch.sum(excess_sq, dim=-1)
 
 
-def base_height_l2(
+def belly_clearance_band(
     env: ManagerBasedRLEnv,
-    target_height: float,
+    min_clearance: float,
+    max_clearance: float,
+    chassis_radius: float = 0.25,
     asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
     sensor_cfg: SceneEntityCfg = SceneEntityCfg("height_scanner"),
-    local_radius: float = 0.5,
 ) -> torch.Tensor:
-    """Penalize base height relative to finite terrain hits near the scanner."""
+    """Penalize belly/LiDAR proximity to terrain while allowing upward lift."""
     asset: Articulation = env.scene[asset_cfg.name]
     sensor: RayCaster = env.scene.sensors[sensor_cfg.name]
     hits_w = sensor.data.ray_hits_w
     scanner_xy = sensor.data.pos_w[:, None, :2]
-    within_radius = torch.sum(torch.square(hits_w[..., :2] - scanner_xy), dim=-1) <= local_radius**2
-    valid_hits = torch.isfinite(hits_w).all(dim=-1) & within_radius
-    hit_count = valid_hits.sum(dim=-1)
-    local_ground_z = torch.where(valid_hits, hits_w[..., 2], 0.0).sum(dim=-1) / hit_count.clamp_min(1)
-    height_error = asset.data.root_pos_w[:, 2] - (target_height + local_ground_z)
-    return torch.where(hit_count > 0, torch.square(height_error), torch.zeros_like(height_error))
+    within_chassis = torch.sum(torch.square(hits_w[..., :2] - scanner_xy), dim=-1) <= chassis_radius**2
+    valid_hits = torch.isfinite(hits_w).all(dim=-1) & within_chassis
+    has_hit = valid_hits.any(dim=-1)
+
+    max_ground_z = torch.where(valid_hits, hits_w[..., 2], -1e6).max(dim=-1).values
+    clearance = asset.data.root_pos_w[:, 2] - max_ground_z
+
+    too_low = torch.clamp(min_clearance - clearance, min=0.0)
+    too_high = torch.clamp(clearance - max_clearance, min=0.0)
+    penalty = too_low + 4.0 * torch.square(too_low) + 0.25 * torch.square(too_high)
+    return torch.where(has_hit, penalty, torch.zeros_like(penalty))
 
 
 def feet_slide(
@@ -2980,30 +2802,90 @@ def feet_slide(
     """Penalize foot-tip planar velocity while the corresponding tibia is in contact."""
     contact_sensor: ContactSensor = env.scene.sensors[sensor_cfg.name]
     asset: Articulation = env.scene[asset_cfg.name]
-    body_names = ("Tibia_1", "Tibia_2", "Tibia_3", "Tibia_4")
-    missing_sensor = [name for name in body_names if name not in contact_sensor.body_names]
-    missing_asset = [name for name in body_names if name not in asset.data.body_names]
-    if missing_sensor or missing_asset:
-        raise ValueError(
-            f"Missing tibia bodies for feet_slide; sensor missing={missing_sensor}, articulation missing={missing_asset}."
+
+    if not hasattr(env, "_feet_slide_ids"):
+        body_names = ("Tibia_1", "Tibia_2", "Tibia_3", "Tibia_4")
+        sensor_names = contact_sensor.body_names
+        asset_names = asset.data.body_names
+        missing_sensor = [name for name in body_names if name not in sensor_names]
+        missing_asset = [name for name in body_names if name not in asset_names]
+        if missing_sensor or missing_asset:
+            raise ValueError(
+                f"Missing tibia bodies for feet_slide: sensor missing={missing_sensor}, articulation missing={missing_asset}."
+            )
+        env._feet_slide_ids = (
+            [sensor_names.index(name) for name in body_names],
+            [asset_names.index(name) for name in body_names],
         )
 
-    sensor_body_ids = [contact_sensor.body_names.index(name) for name in body_names]
-    asset_body_ids = [asset.data.body_names.index(name) for name in body_names]
+    sensor_body_ids, asset_body_ids = env._feet_slide_ids
     contacts = (
         contact_sensor.data.net_forces_w_history[:, :, sensor_body_ids, :]
         .norm(dim=-1)
         .max(dim=1)[0]
         > 1.0
     )
-    body_lin_vel_w = asset.data.body_lin_vel_w[:, asset_body_ids, :]
-    body_ang_vel_w = asset.data.body_ang_vel_w[:, asset_body_ids, :]
-    body_quat_w = asset.data.body_quat_w[:, asset_body_ids, :]
-    tip_offset_local = torch.tensor([0.0, 0.0, -0.20], device=body_lin_vel_w.device, dtype=body_lin_vel_w.dtype)
-    tip_offset_local = tip_offset_local.view(1, 1, 3).expand_as(body_lin_vel_w)
+    body_lin_vel_w = asset.data.body_link_lin_vel_w[:, asset_body_ids, :]
+    body_ang_vel_w = asset.data.body_link_ang_vel_w[:, asset_body_ids, :]
+    body_quat_w = asset.data.body_link_quat_w[:, asset_body_ids, :]
+    if not hasattr(env, "_feet_slide_tip_offset"):
+        env._feet_slide_tip_offset = torch.tensor(
+            [0.0, 0.0, -0.225], device=body_lin_vel_w.device, dtype=body_lin_vel_w.dtype
+        ).view(1, 1, 3)
+    tip_offset_local = env._feet_slide_tip_offset.expand_as(body_lin_vel_w)
     tip_offset_w = quat_apply(body_quat_w.reshape(-1, 4), tip_offset_local.reshape(-1, 3)).view_as(body_lin_vel_w)
     tip_velocity_w = body_lin_vel_w + torch.cross(body_ang_vel_w, tip_offset_w, dim=-1)
     return torch.sum(tip_velocity_w[..., :2].norm(dim=-1) * contacts, dim=1)
+
+
+def stand_still_missing_contacts(
+    env: ManagerBasedRLEnv,
+    command_name: str,
+    sensor_cfg: SceneEntityCfg,
+    lin_threshold: float = 0.05,
+    ang_threshold: float = 0.05,
+    contact_threshold: float = 1.0,
+) -> torch.Tensor:
+    """Penalize lifted feet when the robot is commanded to stand still."""
+    cmd = env.command_manager.get_command(command_name)
+    is_standing = (torch.linalg.vector_norm(cmd[:, :2], dim=-1) < lin_threshold) & (cmd[:, 2].abs() < ang_threshold)
+    sensor: ContactSensor = env.scene.sensors[sensor_cfg.name]
+    if not hasattr(env, "_stand_foot_sensor_ids"):
+        body_names = ("Tibia_1", "Tibia_2", "Tibia_3", "Tibia_4")
+        sensor_names = sensor.body_names
+        missing_sensor = [name for name in body_names if name not in sensor_names]
+        if missing_sensor:
+            raise ValueError(f"Missing foot bodies for stand-still contact reward: {missing_sensor}.")
+        env._stand_foot_sensor_ids = [sensor_names.index(name) for name in body_names]
+    forces = sensor.data.net_forces_w[:, env._stand_foot_sensor_ids]
+    in_contact = (torch.linalg.vector_norm(forces, dim=-1) > contact_threshold).to(forces.dtype)
+    missing_contacts = 4.0 - in_contact.sum(dim=-1)
+    return missing_contacts * is_standing.to(forces.dtype)
+
+
+def stand_still_joint_vel_l2(
+    env: ManagerBasedRLEnv,
+    command_name: str,
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+    lin_threshold: float = 0.05,
+    ang_threshold: float = 0.05,
+) -> torch.Tensor:
+    """Penalize joint motion when the robot is commanded to stand still."""
+    cmd = env.command_manager.get_command(command_name)
+    is_standing = (torch.linalg.vector_norm(cmd[:, :2], dim=-1) < lin_threshold) & (cmd[:, 2].abs() < ang_threshold)
+    asset: Articulation = env.scene[asset_cfg.name]
+    joint_vel_sq = torch.sum(torch.square(asset.data.joint_vel[:, asset_cfg.joint_ids]), dim=-1)
+    return joint_vel_sq * is_standing.to(joint_vel_sq.dtype)
+
+
+def joint_power_l1(
+    env: ManagerBasedRLEnv,
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+) -> torch.Tensor:
+    """Penalize mechanical power draw across all joints."""
+    asset: Articulation = env.scene[asset_cfg.name]
+    power = torch.abs(asset.data.applied_torque[:, asset_cfg.joint_ids] * asset.data.joint_vel[:, asset_cfg.joint_ids])
+    return torch.sum(power, dim=-1)
 
 ==> ./source/QuadrupedSpider/QuadrupedSpider/tasks/manager_based/quadrupedspider/mdp/__init__.py <==
 # Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
@@ -3015,11 +2897,50 @@ def feet_slide(
 
 from isaaclab.envs.mdp import *  # noqa: F401, F403
 
+from .commands import *  # noqa: F401, F403
 from .curriculums import *  # noqa: F401, F403
 from .rewards import *  # noqa: F401, F403
 from .events import *  # noqa: F401, F403
 from .observations import *
 from .terminations import *
+
+==> ./source/QuadrupedSpider/QuadrupedSpider/tasks/manager_based/quadrupedspider/mdp/commands.py <==
+from __future__ import annotations
+
+from typing import Sequence
+
+import torch
+from isaaclab.envs.mdp import UniformVelocityCommand, UniformVelocityCommandCfg
+from isaaclab.utils import configclass
+
+
+class OmniVelocityCommand(UniformVelocityCommand):
+    """Uniform velocity command with a dedicated fraction of pure turn-in-place environments."""
+
+    cfg: OmniVelocityCommandCfg
+
+    def _resample_command(self, env_ids: Sequence[int]):
+        super()._resample_command(env_ids)
+        r = torch.empty(len(env_ids), device=self.device).uniform_(0.0, 1.0)
+        turn_mask = (r < self.cfg.rel_turn_in_place_envs) & ~self.is_standing_env[env_ids]
+        turn_ang_vel = torch.empty(len(env_ids), device=self.device).uniform_(*self.cfg.ranges.ang_vel_z)
+
+        self.vel_command_b[env_ids, 0] = torch.where(turn_mask, 0.0, self.vel_command_b[env_ids, 0])
+        self.vel_command_b[env_ids, 1] = torch.where(turn_mask, 0.0, self.vel_command_b[env_ids, 1])
+        self.vel_command_b[env_ids, 2] = torch.where(turn_mask, turn_ang_vel, self.vel_command_b[env_ids, 2])
+        self.is_heading_env[env_ids] = torch.where(turn_mask, False, self.is_heading_env[env_ids])
+
+        lin_vel = self.vel_command_b[env_ids, :2]
+        speed = torch.linalg.vector_norm(lin_vel, dim=-1, keepdim=True)
+        max_speed = max(abs(self.cfg.ranges.lin_vel_x[0]), abs(self.cfg.ranges.lin_vel_x[1]))
+        scale = torch.clamp(max_speed / speed.clamp_min(1e-6), max=1.0)
+        self.vel_command_b[env_ids, :2] = lin_vel * scale
+
+
+@configclass
+class OmniVelocityCommandCfg(UniformVelocityCommandCfg):
+    class_type: type = OmniVelocityCommand
+    rel_turn_in_place_envs: float = 0.15
 
 ==> ./source/QuadrupedSpider/QuadrupedSpider/tasks/manager_based/quadrupedspider/__init__.py <==
 # Copyright (c) 2022-2025, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
@@ -3770,7 +3691,7 @@ class TeacherActorCritic(nn.Module):
 
     def act(self, obs, **kwargs):
         mean = self.act_inference(obs)
-        std = self.std.clamp(min=1e-3, max=2.0).expand_as(mean)
+        std = self.std.clamp(min=0.05, max=1.0).expand_as(mean)
         self.distribution = torch.distributions.Normal(mean, std)
         return self.distribution.sample()
 
